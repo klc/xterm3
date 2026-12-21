@@ -557,7 +557,7 @@ class TerminalViewState extends State<TerminalView> {
         readOnly: widget.readOnly,
         child: child,
       );
-    } else if (!widget.readOnly) {
+    } else {
       // Only listen for key input from a hardware keyboard.
       child = CustomKeyboardListener(
         child: child,

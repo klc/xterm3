@@ -115,6 +115,37 @@ void main() {
       expect(controller.selection, isNotNull);
     });
 
+    testWidgets('shortcuts work and keys do not in hardwareKeyboardOnly mode', (
+      tester,
+    ) async {
+      final out = <String>[];
+      final terminal = Terminal(onOutput: out.add)..write('hello');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: TerminalView(
+          terminal,
+          controller: controller,
+          autofocus: true,
+          readOnly: true,
+          hardwareKeyboardOnly: true,
+        ),
+      ));
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(out, isEmpty);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(controller.selection, isNotNull);
+      expect(out, isEmpty);
+    });
+
     testWidgets('paste still works when not read-only', (tester) async {
       mockClipboard(tester, 'ls');
       final out = <String>[];
