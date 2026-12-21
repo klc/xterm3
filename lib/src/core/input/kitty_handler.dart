@@ -1,6 +1,7 @@
 import 'package:xterm3/src/core/input/composed_text.dart';
 import 'package:xterm3/src/core/input/event.dart';
 import 'package:xterm3/src/core/input/keys.dart';
+import 'package:xterm3/src/core/platform.dart';
 
 /// Translates key presses using Kitty's progressive keyboard protocol.
 ///
@@ -352,8 +353,10 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
     // The legacy CSI 1 ; 2 R is a cursor position report too, so the protocol
     // dropped it for CSI 13 ~.
     if (event.key == TerminalKey.f3) return true;
-    // The keytab does not know Super and would drop it.
-    return event.superKey;
+    // The keytab does not know Super and would drop it, and for Option+arrow on
+    // macOS it has the word motions ESC f and ESC b, which are Alt+F and Alt+B.
+    return event.superKey ||
+        (event.alt && event.platform == TerminalTargetPlatform.macos);
   }
 
   int? _controlKeyCode(TerminalKey key) {

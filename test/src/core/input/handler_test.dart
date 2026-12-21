@@ -509,6 +509,21 @@ void main() {
       expect(output, ['\x1b[1;9C', '\x1b[3;10~']);
     });
 
+    test('encodes macOS Option+arrow as Alt+arrow in Kitty mode', () {
+      final output = <String>[];
+      final terminal = Terminal(
+        onOutput: output.add,
+        platform: TerminalTargetPlatform.macos,
+      );
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.arrowRight, alt: true);
+      terminal.keyInput(TerminalKey.arrowLeft, alt: true);
+      terminal.keyInput(TerminalKey.arrowUp, alt: true);
+
+      expect(output, ['\x1b[1;3C', '\x1b[1;3D', '\x1b[1;3A']);
+    });
+
     test('encodes modified keypad Enter as the main Enter key', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
