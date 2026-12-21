@@ -144,6 +144,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (widget.focusNode != oldWidget.focusNode) {
       oldWidget.focusNode.removeListener(_onFocusChange);
       widget.focusNode.addListener(_onFocusChange);
+      // The old node loses its focus unheard.
+      if (!widget.focusNode.hasFocus) _closeInputConnectionIfNeeded();
     }
 
     if (widget.deleteDetection != oldWidget.deleteDetection) {

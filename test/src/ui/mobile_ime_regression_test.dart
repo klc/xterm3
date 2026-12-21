@@ -542,6 +542,37 @@ void main() {
     });
   }
 
+  testWidgets(
+      'swapping a focused node for an unfocused one closes the '
+      'connection', (tester) async {
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+    final viewKey = GlobalKey<TerminalViewState>();
+    final focusNode1 = FocusNode();
+    final focusNode2 = FocusNode();
+    addTearDown(focusNode1.dispose);
+    addTearDown(focusNode2.dispose);
+    Widget view(FocusNode focusNode) => MaterialApp(
+          home: TerminalView(terminal, key: viewKey, focusNode: focusNode),
+        );
+
+    await tester.pumpWidget(view(focusNode1));
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump();
+    expect(viewKey.currentState!.hasInputConnection, isTrue);
+
+    await tester.pumpWidget(view(focusNode2));
+    await tester.pump();
+    expect(focusNode2.hasFocus, isFalse);
+    expect(viewKey.currentState!.hasInputConnection, isFalse);
+
+    focusNode2.requestFocus();
+    await tester.pump();
+    expect(viewKey.currentState!.hasInputConnection, isTrue);
+    compose(tester, '', 'a', collapsed: true);
+    expect(output, ['a']);
+  });
+
   for (final enable in [true, false]) {
     testWidgets(
         'turning deleteDetection ${enable ? 'on' : 'off'} keeps the '
