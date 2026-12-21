@@ -151,7 +151,10 @@ void main() {
 
     test('draws text under an overlay as the paragraph path does', () async {
       final line = (Terminal()..write('abcdef')).buffer.lines[0];
-      const overlay = TextOverlay(foreground: ui.Color(0xFFFF00FF));
+      const overlay = TextOverlay(
+        background: ui.Color(0xFF000000),
+        foreground: ui.Color(0xFFFF00FF),
+      );
       final overlays = [null, null, overlay, overlay, null, null];
 
       Future<Uint8List> renderCovered(TerminalPainter painter) async {
@@ -1614,8 +1617,15 @@ void main() {
     }
 
     // One run while the color stays, a paragraph per cell where it changes.
-    expect(cachedAfter(const TextOverlay()), 1);
-    expect(cachedAfter(const TextOverlay(foreground: ui.Color(0xFF00FF00))), 2);
+    const background = ui.Color(0xFF000000);
+    expect(cachedAfter(const TextOverlay(background: background)), 1);
+    expect(
+      cachedAfter(const TextOverlay(
+        background: background,
+        foreground: ui.Color(0xFF00FF00),
+      )),
+      2,
+    );
   });
 
   test('ligature runs are kept when the cell height rounds down', () {

@@ -363,6 +363,24 @@ void main() {
       expect(await selected(31), await selected(34));
     });
 
+    test('a search hit does not take its text color from the selection',
+        () async {
+      // Black text reads on both hit backgrounds, but not on the darker of
+      // these selections.
+      Future<List<int>> hits(Color selectionColor) => shot(
+            'abcdef',
+            selectionColor: selectionColor,
+            hits: [
+              BufferRangeLine(const CellOffset(0, 0), const CellOffset(2, 0)),
+              BufferRangeLine(const CellOffset(3, 0), const CellOffset(5, 0)),
+            ],
+          );
+      expect(
+        await hits(const Color(0xff1f2430)),
+        await hits(const Color(0xffaeafad)),
+      );
+    });
+
     test('a search hit keeps no fringe, selected or not', () async {
       Future<List<int>> hit(int color, {required bool selected}) => shot(
             '\x1b]19;#00ff00\x07\x1b[${color}mabcdef',

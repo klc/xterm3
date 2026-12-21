@@ -1244,14 +1244,24 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       }
     }
 
-    final hit = TextOverlay(foreground: _painter.searchHitForegroundColor);
-    for (final (:range, isCurrent: _) in searchHits) {
-      cover(range, hit);
+    final hit = TextOverlay(
+      background: _painter.searchHitBackgroundColor,
+      foreground: _painter.searchHitForegroundColor,
+    );
+    final currentHit = TextOverlay(
+      background: _painter.searchHitBackgroundCurrentColor,
+      foreground: _painter.searchHitForegroundColor,
+    );
+    for (final (:range, :isCurrent) in searchHits) {
+      cover(range, isCurrent ? currentHit : hit);
     }
     if (selection != null) {
       cover(
         selection,
-        TextOverlay(foreground: _painter.selectionForegroundColor),
+        TextOverlay(
+          background: _painter.selectionColor,
+          foreground: _painter.selectionForegroundColor,
+        ),
       );
     }
     return overlays;

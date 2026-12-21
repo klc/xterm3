@@ -121,7 +121,10 @@ bool _isGraphicsElement(int codePoint) {
 /// Something painted over the background of a cell that its text has to stay
 /// readable on: the selection or a search hit.
 class TextOverlay {
-  const TextOverlay({this.foreground});
+  const TextOverlay({required this.background, this.foreground});
+
+  /// The color of the overlay, which the text has to contrast with.
+  final Color background;
 
   /// The color of the text, or null to leave the cell's own.
   final Color? foreground;
@@ -807,6 +810,7 @@ class TerminalPainter {
     return resolveSelectionForegroundColor(
       cellData,
       foregroundOverride: overlay.foreground ?? foregroundOverride,
+      overlayColor: overlay.background,
     );
   }
 
@@ -1964,9 +1968,13 @@ class TerminalPainter {
     return color;
   }
 
+  /// The color of the text of a cell under an overlay of [overlayColor], the
+  /// selection color by default, or one that can be read on it when that color
+  /// cannot.
   Color resolveSelectionForegroundColor(
     CellData cellData, {
     Color? foregroundOverride,
+    Color? overlayColor,
   }) {
     final foreground = resolveCellForegroundColor(
       cellData,
@@ -1975,7 +1983,7 @@ class TerminalPainter {
     final cellBackground =
         resolveCellBackgroundColor(cellData) ?? backgroundColor;
     final selectedBackground = Color.alphaBlend(
-      selectionColor,
+      overlayColor ?? selectionColor,
       cellBackground,
     );
     if (_contrastRatio(foreground, selectedBackground) >= 1.5) {
