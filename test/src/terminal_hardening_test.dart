@@ -198,6 +198,22 @@ void main() {
       expect(terminal.buffer.lines[0].getBackground(0), CellColor.normal);
     });
 
+    test('clears the DECSACE extent and the title modes', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+      const query = '\x1bP\$q*x\x1b\\\x1bP\$q>0t\x1b\\';
+      terminal.write(query);
+      final initial = output.toList();
+      output.clear();
+
+      terminal.write('\x1b[2*x\x1b[>0t$query');
+      expect(output, isNot(initial));
+      output.clear();
+
+      terminal.write('\x1bc$query');
+      expect(output, initial);
+    });
+
     test('clears saved DEC modes', () {
       final terminal = Terminal();
       terminal.write('\x1b[?7l\x1b[?7s\x1bc\x1b[?7r');

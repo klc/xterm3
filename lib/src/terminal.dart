@@ -1095,6 +1095,8 @@ class Terminal
     _savedDecModes.clear();
     _savedMouseMode = null;
     _savedMouseReportMode = null;
+    _settings.attributeChangeExtentRectangular = false;
+    _settings.titleModes.clear();
     _assignedColors.clear();
     _resetColorOverrides();
     _title = null;
