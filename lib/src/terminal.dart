@@ -880,9 +880,7 @@ class Terminal
       _tabStops.reset();
     }
 
-    if (buffer == _altBuffer) {
-      buffer.clearScrollback();
-    }
+    _altBuffer.clearScrollback();
 
     _altBuffer.resetVerticalMargins();
     _mainBuffer.resetVerticalMargins();

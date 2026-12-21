@@ -436,4 +436,15 @@ void main() {
     terminal.write('\x1b[1;15HZ');
     expect(terminal.buffer.lines[0].toString(), '0123中Z456ABCDZEFGHI');
   });
+
+  test('the alt buffer has no scrollback after a resize on the main one', () {
+    // Mode 47 neither clears the alt screen nor moves its cursor.
+    final terminal = Terminal()..resize(10, 10);
+    terminal.write('\x1b[?47h\x1b[10;1Hlast\x1b[?47l');
+    terminal.resize(10, 5);
+    terminal.write('\x1b[?47h');
+
+    expect(terminal.buffer.height, 5);
+    expect(terminal.buffer.lines[4].toString(), 'last');
+  });
 }
