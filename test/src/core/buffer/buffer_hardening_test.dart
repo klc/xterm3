@@ -394,4 +394,18 @@ void main() {
       );
     }
   });
+
+  test('scrolling inside the side margins keeps the background', () {
+    final blue = CellColor.named | NamedColor.blue;
+    for (final sequence in ['\x1b[S', '\x1b[T', '\x1b[2;3H\x1b[M']) {
+      final terminal = Terminal()..resize(8, 4);
+      terminal.write('\x1b[44m\x1b[2J\x1b[?69h\x1b[3;6s$sequence');
+      for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 8; x++) {
+          expect(terminal.buffer.lines[y].getBackground(x), blue,
+              reason: '${sequence.codeUnits} at $x,$y');
+        }
+      }
+    }
+  });
 }

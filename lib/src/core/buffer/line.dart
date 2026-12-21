@@ -933,7 +933,6 @@ class BufferLine with IndexedItem {
     }
     final dstEnd = dstCol + len;
     final srcEnd = srcCol + len;
-    final leftBoundarySplitsWideCell = dstCol > 0 && srcCol > 0;
     final rightBoundarySplitsWideCell = dstEnd < _length && srcEnd > 0;
     Map<int, String>? copiedCombiningCharacters;
     Map<int, int>? copiedUnderlineColors;
@@ -989,9 +988,6 @@ class BufferLine with IndexedItem {
       _mutableUnderlineColors.addAll(copied);
     }
 
-    if (leftBoundarySplitsWideCell && getWidth(dstCol) == 0) {
-      resetCell(dstCol);
-    }
     if (rightBoundarySplitsWideCell && getWidth(dstEnd - 1) == 2) {
       resetCell(dstEnd - 1);
     }
