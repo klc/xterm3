@@ -771,7 +771,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Set when the cursor rect may have moved, cleared once it has been
   /// reported. See [_notifyEditableRect].
-  var _editableRectDirty = false;
+  var _editableRectDirty = true;
 
   /// Marks the editable rect as needing to be reported after the next paint.
   ///

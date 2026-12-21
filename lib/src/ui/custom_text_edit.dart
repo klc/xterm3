@@ -69,6 +69,10 @@ class CustomTextEdit extends StatefulWidget {
 class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   TextInputConnection? _connection;
 
+  /// Where the view last drew the caret, for a connection opened later.
+  Rect? _editableRect;
+  Rect? _caretRect;
+
   /// Text synchronously written when an IME action arrived with an active
   /// composing range. Android may subsequently send the same text as a
   /// collapsed editing value; it must not reach the terminal twice.
@@ -211,7 +215,15 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void setEditableRect(Rect rect, Rect caretRect) {
-    if (!hasInputConnection) {
+    _editableRect = rect;
+    _caretRect = caretRect;
+    _sendEditableRect();
+  }
+
+  void _sendEditableRect() {
+    final rect = _editableRect;
+    final caretRect = _caretRect;
+    if (!hasInputConnection || rect == null || caretRect == null) {
       return;
     }
 
@@ -318,9 +330,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
       _connection!.show();
 
-      // setEditableRect(Rect.zero, Rect.zero);
-
       _connection!.setEditingState(_initEditingState);
+
+      // The view reports the caret only when it moves.
+      _sendEditableRect();
     }
   }
 

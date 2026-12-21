@@ -575,6 +575,32 @@ void main() {
     expect(output, ['a']);
   });
 
+  testWidgets('every connection is told where the caret is', (tester) async {
+    int caretRects() => tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setCaretRect')
+        .length;
+    final terminal = Terminal()..write('prompt');
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    await tester.pumpWidget(
+      MaterialApp(home: TerminalView(terminal, focusNode: focusNode)),
+    );
+
+    // The terminal is idle throughout, so its caret never moves.
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(caretRects(), 1);
+
+    focusNode.unfocus();
+    await tester.pump();
+    await tester.pump();
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(caretRects(), 2);
+  });
+
   testWidgets('the connection is opened for the view the widget is in', (
     tester,
   ) async {
