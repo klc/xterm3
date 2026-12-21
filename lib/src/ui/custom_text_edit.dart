@@ -158,8 +158,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void dispose() {
     widget.focusNode.removeListener(_onFocusChange);
-    // What the user saw on screen as typed must not be lost with the view.
-    _flushHeld();
     _closeInputConnectionIfNeeded();
     super.dispose();
   }
@@ -231,11 +229,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
     final desktop = _desktopMode;
-    if (desktop && !hasInputConnection) {
-      // No input method to hand keys to; nothing typed may be left waiting.
-      _flushHeld();
-      _currentEditingState = _initEditingState;
-    }
+    // No input method to hand keys to; nothing typed may be left waiting.
+    if (!hasInputConnection) _endEditing();
 
     if (!_currentEditingState.composing.isCollapsed) {
       return KeyEventResult.skipRemainingHandlers;
@@ -307,6 +302,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (hasInputConnection) {
       _connection!.show();
     } else {
+      _endEditing();
+
       final config = TextInputConfiguration(
         viewId: widget.viewId,
         inputType: widget.inputType,
@@ -323,22 +320,26 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
       // setEditableRect(Rect.zero, Rect.zero);
 
-      _forgetDesktopState();
-      _currentEditingState = _initEditingState;
       _connection!.setEditingState(_initEditingState);
     }
   }
 
   void _closeInputConnectionIfNeeded() {
-    if (_connection != null && _connection!.attached) {
-      _flushHeld();
-      _connection!.close();
-      _connection = null;
-    }
-    _forgetDesktopState();
-    if (_desktopMode) {
-      _currentEditingState = _initEditingState;
-    }
+    if (hasInputConnection) _connection!.close();
+    _endEditing();
+  }
+
+  /// Leaves nothing behind of an input connection that is gone.
+  ///
+  /// What the user saw on screen as typed must not be lost with it, so a
+  /// composition the input method had not committed yet is sent.
+  void _endEditing() {
+    _connection = null;
+    _commitComposingTextForAction();
+    // The input method can no longer echo the commit or insert a newline.
+    _actionCommittedText = null;
+    _newlineActionPending = false;
+    _resetEditingState();
   }
 
   TextEditingValue get _initEditingState => widget.deleteDetection
@@ -692,12 +693,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
   }
 
-  void _forgetDesktopState() {
-    _sent = '';
-    _held = '';
-    _resetPending = false;
-  }
-
   static bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
 
   /// Hangul syllables and the conjoining and compatibility jamo.
@@ -772,7 +767,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     } else {
       textDelta = _textDelta(_currentEditingState);
     }
-    widget.onComposing(null);
+    _clearPreview();
 
     if (textDelta.isNotEmpty) {
       if (!_desktopMode) widget.onInsert(textDelta);
@@ -805,8 +800,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void connectionClosed() {
-    _flushHeld();
-    _forgetDesktopState();
+    if (hasInputConnection) _connection!.connectionClosedReceived();
+    _endEditing();
   }
 
   @override

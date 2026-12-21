@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm3/xterm.dart';
 
@@ -389,6 +390,102 @@ void main() {
       expect(tester.testTextInput.editingState?['text'], '  ');
     },
   );
+
+  // A closed connection takes the input method's text with it, so whatever it
+  // had not committed is sent and none of it may linger in the view.
+  for (final deleteDetection in [false, true]) {
+    group(
+        'Composition open when the connection ends '
+        '(deleteDetection: $deleteDetection)', () {
+      final prefix = deleteDetection ? '  ' : '';
+
+      // The preview is painted by the view's private render widget.
+      String? preview(WidgetTester tester) {
+        final view = tester.widget(find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_TerminalView',
+        ));
+        return (view as dynamic).composingText as String?;
+      }
+
+      testWidgets('closeKeyboard sends it and releases hardware keys', (
+        tester,
+      ) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        compose(tester, prefix, 'ls', collapsed: false);
+        await tester.pump();
+        expect(preview(tester), 'ls');
+
+        viewKey.currentState!.closeKeyboard();
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(preview(tester), isNull);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(output, ['ls', '\r']);
+      });
+
+      testWidgets('losing focus sends it once', (tester) async {
+        final (output, _) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        final focusNode = FocusManager.instance.primaryFocus!;
+        compose(tester, prefix, 'q', collapsed: false);
+        await tester.pump();
+
+        focusNode.unfocus();
+        await tester.pump();
+        // The focus change lands after that frame.
+        await tester.pump();
+        expect(output, ['q']);
+        expect(preview(tester), isNull);
+
+        focusNode.requestFocus();
+        await tester.pump();
+        compose(tester, prefix, 'l', collapsed: false);
+        compose(tester, prefix, 'l', collapsed: true);
+        expect(output, ['q', 'l']);
+      });
+
+      testWidgets('the platform closing the connection sends it', (
+        tester,
+      ) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        compose(tester, prefix, 'ls', collapsed: false);
+
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(viewKey.currentState!.hasInputConnection, isFalse);
+
+        viewKey.currentState!.requestKeyboard();
+        expect(viewKey.currentState!.hasInputConnection, isTrue);
+      });
+
+      testWidgets('removing a scrolled-up view sends it', (tester) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        viewKey.currentState!.widget.terminal.write('line\r\n' * 200);
+        await tester.pump();
+        compose(tester, prefix, 'ls', collapsed: false);
+        viewKey.currentState!.scrollableState!.position.jumpTo(0);
+        await tester.pump();
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
 
   // A keyboard can move the caret inside the sentinel without changing the
   // text: HeliBoard's space-bar swipe calls setSelection, an iOS two-finger
