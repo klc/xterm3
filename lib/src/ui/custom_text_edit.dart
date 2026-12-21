@@ -270,7 +270,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   _HeldKeyRoute _routeWhileHolding(KeyEvent event) {
     if (event is KeyUpEvent) return _HeldKeyRoute.neutral;
     final key = event.logicalKey;
-    if (_modifierKeys.contains(key)) return _HeldKeyRoute.neutral;
+    if (modifierKeys.contains(key)) return _HeldKeyRoute.neutral;
 
     // A chord is the terminal's, whatever key it is on.
     final keyboard = HardwareKeyboard.instance;
@@ -842,7 +842,8 @@ enum _HeldKeyRoute {
   neutral,
 }
 
-final _modifierKeys = <LogicalKeyboardKey>{
+/// The keys that type nothing on their own.
+final modifierKeys = <LogicalKeyboardKey>{
   LogicalKeyboardKey.shiftLeft,
   LogicalKeyboardKey.shiftRight,
   LogicalKeyboardKey.controlLeft,

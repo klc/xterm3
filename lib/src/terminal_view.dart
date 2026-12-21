@@ -282,6 +282,10 @@ class TerminalViewState extends State<TerminalView> {
 
   var _hyperlinkModifierPressed = false;
 
+  /// Keys whose press the terminal received. Only their release is sent: a
+  /// shortcut's release would reach the application without its press.
+  final _keysSentToTerminal = <PhysicalKeyboardKey>{};
+
   /// Whether the touch press under way focuses the view once it ends as a tap.
   var _focusOnTapUp = false;
 
@@ -834,6 +838,11 @@ class TerminalViewState extends State<TerminalView> {
   KeyEventResult _handleKeyEvent(FocusNode focusNode, KeyEvent event) {
     _updateHyperlinkModifierState();
 
+    final pressWasSent = switch (event) {
+      KeyRepeatEvent() => _keysSentToTerminal.contains(event.physicalKey),
+      _ => _keysSentToTerminal.remove(event.physicalKey),
+    };
+
     final resultOverride = widget.onKeyEvent?.call(focusNode, event);
     if (resultOverride != null && resultOverride != KeyEventResult.ignored) {
       return resultOverride;
@@ -855,6 +864,10 @@ class TerminalViewState extends State<TerminalView> {
     }
 
     if (widget.readOnly) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event is KeyUpEvent && !pressWasSent) {
       return KeyEventResult.ignored;
     }
 
@@ -893,7 +906,12 @@ class TerminalViewState extends State<TerminalView> {
     );
 
     if (handled) {
-      _scrollToBottom();
+      if (event is! KeyUpEvent) {
+        _keysSentToTerminal.add(event.physicalKey);
+        // A lone modifier is reported under some keyboard protocols, but it is
+        // not typing: it may be the start of a scroll or copy shortcut.
+        if (!modifierKeys.contains(event.logicalKey)) _scrollToBottom();
+      }
       return KeyEventResult.handled;
     }
 

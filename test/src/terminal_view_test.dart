@@ -1628,6 +1628,56 @@ void main() {
       scrollController.dispose();
     });
 
+    // Kitty flags 1|2 report releases; 8 adds the modifier keys themselves.
+    for (final flags in [3, 11]) {
+      testWidgets(
+          'kitty flags $flags: a shortcut does not send its release '
+          'or scroll back down', (tester) async {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+        for (var line = 0; line < 200; line++) {
+          terminal.write('line $line\r\n');
+        }
+        terminal.write('\x1b[=${flags}u');
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TerminalView(
+                terminal,
+                autofocus: true,
+                scrollController: scrollController,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.pageUp);
+        await tester.pump();
+        final scrolledUp = scrollController.offset;
+        expect(scrolledUp, lessThan(scrollController.position.maxScrollExtent));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.pageUp);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(scrollController.offset, scrolledUp);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(scrollController.offset, scrolledUp);
+
+        // PageUp is CSI 5, C is CSI 99.
+        expect(output.where((v) => v.startsWith('\x1b[5;')), isEmpty);
+        expect(output.where((v) => v.startsWith('\x1b[99')), isEmpty);
+      });
+    }
+
     testWidgets('shift navigation remains available to alternate-screen apps', (
       tester,
     ) async {
