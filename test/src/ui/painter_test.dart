@@ -127,6 +127,28 @@ void main() {
       }
     });
 
+    test('takes a font whose metrics round down to the device pixel', () async {
+      // At 1.25 the 17 pixel glyphs get cells of 16.8: no glyph fits exactly.
+      final line = (Terminal()..write('ab中\x1b[4mu')).buffer.lines[0];
+      TerminalPainter painterWith({required bool atlas}) => TerminalPainter(
+            theme: TerminalThemes.whiteOnBlack,
+            textStyle:
+                TerminalStyle(fontSize: 17, height: 1, useGlyphAtlas: atlas),
+            textScaler: TextScaler.noScaling,
+            devicePixelRatio: 1.25,
+          );
+      final stock = painterWith(atlas: false);
+      final atlas = painterWith(atlas: true);
+      expect(stock.cellSize, const ui.Size(16.8, 16.8));
+      expect(difference(await render(stock, line), await render(atlas, line)),
+          lessThanOrEqualTo(8));
+      // 'a', 'b' and '中'. The underlined 'u' is left to be clipped to its
+      // cell.
+      expect(atlas.glyphAtlasSpriteCount, 3);
+      stock.dispose();
+      atlas.dispose();
+    });
+
     test('still draws early glyphs after their pages are merged', () async {
       // Each line brings a new sprite and so a page of its own; past sixteen
       // pages they are merged, and every sprite moves. The test font draws
@@ -1114,6 +1136,45 @@ void main() {
     painter.dispose();
   });
 
+  test('a glyph over its cell by the rounded-away pixel is not cut', () async {
+    // 17 pixel glyphs in cells of 16.8, 21 device pixels.
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle: const TerminalStyle(fontSize: 17, height: 1),
+      textScaler: TextScaler.noScaling,
+      devicePixelRatio: 1.25,
+    );
+
+    Future<(ByteData, int, List<Symbol>)> paint(int flags) async {
+      final cell = CellData.empty()
+        ..content = 0x58 | (1 << CellContent.widthShift)
+        ..flags = flags;
+      final calls = _CallLog();
+      painter.paintCellForeground(calls, Offset.zero, cell);
+      final recorder = ui.PictureRecorder();
+      painter.paintCellForeground(
+          ui.Canvas(recorder)..scale(1.25), Offset.zero, cell);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(60, 40);
+      picture.dispose();
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return (bytes!, 60, calls.calls);
+    }
+
+    final (plain, width, plainCalls) = await paint(0);
+    expect(plainCalls, isNot(contains(#clipRect)));
+    // The overhang stays within one device pixel.
+    expect(_hasAnyAlphaInRect(plain, width, 22, 0, width, 40), isFalse);
+    expect(_hasAnyAlphaInRect(plain, width, 0, 22, width, 40), isFalse);
+
+    // An underline is as long as the advance; it ends with the cell.
+    final (underlined, _, underlinedCalls) = await paint(CellFlags.underline);
+    expect(underlinedCalls, contains(#clipRect));
+    expect(_hasAnyAlphaInRect(underlined, width, 21, 0, width, 40), isFalse);
+    painter.dispose();
+  });
+
   test('paintCellForeground shrinks an overflowing wide glyph to its cells',
       () async {
     final painter = TerminalPainter(
@@ -1501,6 +1562,25 @@ void main() {
 
     plainPainter.dispose();
     ligaturePainter.dispose();
+  });
+
+  test('ligature runs are kept when the cell height rounds down', () {
+    // Two 17 pixel glyphs fill two cells of 16.8 within the tolerance, but
+    // are 0.2 higher than a cell.
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle:
+          const TerminalStyle(fontSize: 17, height: 1, enableLigatures: true),
+      textScaler: TextScaler.noScaling,
+      devicePixelRatio: 1.25,
+    );
+    final recorder = ui.PictureRecorder();
+    painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero,
+        (Terminal()..write('->')).buffer.lines[0]);
+    recorder.endRecording().dispose();
+    expect(painter.rejectedLigatureRunsLength, 0);
+    expect(painter.paragraphCacheLength, 1);
+    painter.dispose();
   });
 
   test('TerminalPainter bounds its rejected ligature run set', () {

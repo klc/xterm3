@@ -111,14 +111,15 @@ class GlyphAtlas {
   int? sprite(int key) => _spriteByKey[key];
 
   /// Adds the glyph [paragraph], laid out for [key], and returns its sprite,
-  /// or -1 if it does not fit [cellSize] or the atlas is full until the next
-  /// line. Takes ownership of [paragraph].
+  /// or -1 if it exceeds [cellSize] by more than [slack] or the atlas is full
+  /// until the next line. Takes ownership of [paragraph].
   int add(
     int key,
     ui.Paragraph paragraph,
     Size cellSize,
-    double devicePixelRatio,
-  ) {
+    double devicePixelRatio, {
+    double slack = 0,
+  }) {
     final sprite = _add(
       key,
       paragraph,
@@ -126,6 +127,7 @@ class GlyphAtlas {
       Size(paragraph.maxIntrinsicWidth, paragraph.height),
       cellSize,
       devicePixelRatio,
+      slack,
     );
     if (sprite < 0) paragraph.dispose();
     return sprite;
@@ -148,11 +150,12 @@ class GlyphAtlas {
     Size size,
     Size cellSize,
     double devicePixelRatio, {
+    double slack = 0,
     ui.Paragraph? decorations,
   }) {
     _partCount++;
     final sprite =
-        _add(key, paragraph, shift, size, cellSize, devicePixelRatio);
+        _add(key, paragraph, shift, size, cellSize, devicePixelRatio, slack);
     if (sprite >= 0) {
       _pendingDecorations[_pendingDecorations.length - 1] = decorations;
     }
@@ -166,11 +169,12 @@ class GlyphAtlas {
     Size size,
     Size cellSize,
     double devicePixelRatio,
+    double slack,
   ) {
     if (_spriteWidth == 0) _setGeometry(cellSize, devicePixelRatio);
     if (_capacity == 0 ||
-        size.width > cellSize.width ||
-        size.height > cellSize.height) {
+        size.width > cellSize.width + slack ||
+        size.height > cellSize.height + slack) {
       _spriteByKey[key] = -1;
       return -1;
     }

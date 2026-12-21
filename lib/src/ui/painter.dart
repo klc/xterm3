@@ -274,6 +274,19 @@ class TerminalPainter {
     return max(1.0, (value * ratio).roundToDouble()) / ratio;
   }
 
+  /// How far a glyph may exceed its cell and still count as fitting it: the
+  /// device pixel [snapToDevicePixels] may have rounded away from the cell.
+  /// Without it, every glyph of a font whose metrics round down is too large
+  /// for its cell.
+  ///
+  /// None for a [decorated] glyph, whose lines run the full advance and would
+  /// end inside the next cell.
+  double _snapSlack({bool decorated = false}) {
+    final ratio = _devicePixelRatio;
+    if (decorated || !ratio.isFinite || ratio <= 0) return 0;
+    return 1 / ratio;
+  }
+
   TerminalTheme get theme => _theme;
   TerminalTheme _theme;
   set theme(TerminalTheme value) {
@@ -854,7 +867,15 @@ class TerminalPainter {
         ..addText(String.fromCharCode(charCode));
       final paragraph = builder.build()
         ..layout(const ParagraphConstraints(width: double.infinity));
-      sprite = atlas.add(key, paragraph, cellSize, _devicePixelRatio);
+      sprite = atlas.add(
+        key,
+        paragraph,
+        cellSize,
+        _devicePixelRatio,
+        slack: _snapSlack(
+          decorated: cellFlags & _atlasDecorations != 0 || isActiveHyperlink,
+        ),
+      );
     }
     if (sprite < 0) return false;
 
@@ -1166,6 +1187,7 @@ class TerminalPainter {
         Size(advance, paragraph.height),
         cellSize,
         _devicePixelRatio,
+        slack: _snapSlack(decorated: decorated),
         decorations: decorations,
       );
     }
@@ -1366,7 +1388,7 @@ class TerminalPainter {
   bool _runFillsCells(Paragraph paragraph, double runWidth) {
     return (paragraph.maxIntrinsicWidth - runWidth).abs() <=
             _ligatureAdvanceEpsilon &&
-        paragraph.height <= _cellSize.height;
+        paragraph.height <= _cellSize.height + _snapSlack();
   }
 
   String _ligatureRunText(BufferLine line, int start, int length) {
@@ -1528,8 +1550,11 @@ class TerminalPainter {
       );
     }
 
-    if (paragraph.maxIntrinsicWidth <= glyphClipWidth &&
-        paragraph.height <= _cellSize.height) {
+    final slack = _snapSlack(
+      decorated: cellFlags & _atlasDecorations != 0 || isActiveHyperlink,
+    );
+    if (paragraph.maxIntrinsicWidth <= glyphClipWidth + slack &&
+        paragraph.height <= _cellSize.height + slack) {
       canvas.drawParagraph(paragraph, offset);
       _paintFrameDecoration(
         canvas,
