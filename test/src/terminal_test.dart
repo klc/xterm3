@@ -166,6 +166,18 @@ void main() {
     );
   });
 
+  test('Terminal horizontal tab does not paint the cell it leaves', () {
+    final terminal = Terminal()..resize(20, 2);
+
+    terminal.write('\x1b[44m\x1b[2K\x1b[0;4;41m\tx');
+
+    final line = terminal.buffer.lines[0];
+    expect(line.getCodePoint(0), 0x09);
+    expect(line.getBackground(0), line.getBackground(1));
+    expect(line.getAttributes(0), line.getAttributes(1));
+    expect(line.getBackground(8), isNot(line.getBackground(1)));
+  });
+
   test('Terminal horizontal tab does not overwrite existing cells', () {
     final terminal = Terminal()..resize(20, 2);
 

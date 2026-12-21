@@ -1007,7 +1007,8 @@ class Terminal
     if (line.getCodePoint(column) != 0) return;
     if (column > 0 && line.getWidth(column - 1) == 2) return;
 
-    line.setCell(column, Ascii.HT, 1, _cursorStyle);
+    // A tab only moves the cursor, so the cell keeps its colors and attributes.
+    line.setContent(column, Ascii.HT | (1 << CellContent.widthShift));
   }
 
   @override
