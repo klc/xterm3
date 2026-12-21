@@ -1133,7 +1133,6 @@ class Terminal
     _cursorStyle.hyperlinkId = 0;
     _cursorStyle.semanticAttrs = 0;
     _modes.softReset();
-    _tabStops.reset();
     _charset.reset();
     _buffer.resetSavedCursor();
     _buffer.resetSavedCharset();

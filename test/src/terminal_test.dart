@@ -254,6 +254,29 @@ void main() {
     expect(terminal.buffer.cursorY, 0);
   });
 
+  test('Terminal keeps what only RIS resets on a DEC soft reset', () {
+    final terminal = Terminal()..resize(20, 5);
+
+    terminal.write(
+      '\x1b[3g\x1b[1;5H\x1bH\r'
+      '\x1b[?5h\x1b[?1002h\x1b[?1004h\x1b[?1006h\x1b[?1007h\x1b[?2004h'
+      '\x1b[!p\t',
+    );
+
+    expect(terminal.buffer.cursorX, 4);
+    expect(terminal.reverseDisplayMode, isTrue);
+    expect(terminal.mouseMode, MouseMode.upDownScrollDrag);
+    expect(terminal.reportFocusMode, isTrue);
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+    expect(terminal.altBufferMouseScrollMode, isTrue);
+    expect(terminal.bracketedPasteMode, isTrue);
+
+    terminal.write('\x1bc\t');
+    expect(terminal.buffer.cursorX, 8);
+    expect(terminal.mouseMode, MouseMode.none);
+    expect(terminal.bracketedPasteMode, isFalse);
+  });
+
   test('Terminal applies the DEC screen alignment test', () {
     final terminal = Terminal(maxLines: 10)..resize(4, 2);
     terminal.write('scrollback\ncontent');
