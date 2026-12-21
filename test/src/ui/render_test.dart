@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -244,6 +246,44 @@ void main() {
     expect(render.debugNeedsPaint, isTrue);
 
     render.detach();
+    setup.focusNode.dispose();
+  });
+
+  test('a frame does not walk overlays off screen', () {
+    final controller = _CountingController();
+    final setup = _createRenderTerminal(
+      controller: controller,
+      offset: _TestViewportOffset(),
+    );
+    final render = setup.render;
+    setup.terminal.write('hello\r\n' * 500);
+    // At the bottom, below the whole selection but its end.
+    render.layout(BoxConstraints.tight(Size(
+      render.cellSize.width * 10,
+      render.cellSize.height * 5,
+    )));
+    final buffer = setup.terminal.buffer;
+    controller.setSelection(
+      buffer.createAnchor(0, 0),
+      buffer.createAnchor(5, 499),
+    );
+    controller.setSearchHighlights(buffer, [
+      for (var i = 0; i < 500; i++)
+        BufferRangeLine(CellOffset(1, i), CellOffset(3, i)),
+    ]);
+
+    controller.hitsRead = 0;
+    final layer = OffsetLayer();
+    final context = PaintingContext(layer, Offset.zero & render.size);
+    render.paint(context, Offset.zero);
+    // ignore: invalid_use_of_protected_member
+    context.stopRecordingIfNeeded();
+
+    expect(controller.segmentsWalked, 0);
+    // Once for the whole frame, whichever passes draw them.
+    expect(controller.hitsRead, 500);
+
+    layer.dispose();
     setup.focusNode.dispose();
   });
 
@@ -769,12 +809,13 @@ void main() {
   bool autoResize = false,
   double backgroundOpacity = 1,
   ViewportOffset? offset,
+  TerminalController? controller,
   void Function(String)? onOutput,
   String? composingText,
   String? predictionText,
 }) {
   final terminal = Terminal(onOutput: onOutput)..resize(10, 5);
-  final controller = TerminalController();
+  controller ??= TerminalController();
   final focusNode = FocusNode();
   final render = RenderTerminal(
     terminal: terminal,
@@ -799,6 +840,61 @@ void main() {
     controller: controller,
     focusNode: focusNode,
   );
+}
+
+/// Counts the segments its selection is walked by and the search highlights
+/// read from it.
+class _CountingController extends TerminalController {
+  var segmentsWalked = 0;
+
+  var hitsRead = 0;
+
+  @override
+  BufferRange? selectionFor(Buffer buffer) {
+    final range = super.selectionFor(buffer);
+    if (range == null) return null;
+    return _CountingRange(this, range.begin, range.end);
+  }
+
+  @override
+  List<TerminalSearchHighlight> get searchHighlights =>
+      _CountingList(this, super.searchHighlights);
+}
+
+class _CountingRange extends BufferRangeLine {
+  _CountingRange(this.controller, super.begin, super.end);
+
+  final _CountingController controller;
+
+  @override
+  Iterable<BufferSegment> toSegments() => super.toSegments().map((segment) {
+        controller.segmentsWalked++;
+        return segment;
+      });
+}
+
+class _CountingList extends ListBase<TerminalSearchHighlight> {
+  _CountingList(this.controller, this.list);
+
+  final _CountingController controller;
+
+  final List<TerminalSearchHighlight> list;
+
+  @override
+  int get length => list.length;
+
+  @override
+  set length(int value) => list.length = value;
+
+  @override
+  TerminalSearchHighlight operator [](int index) {
+    controller.hitsRead++;
+    return list[index];
+  }
+
+  @override
+  void operator []=(int index, TerminalSearchHighlight value) =>
+      list[index] = value;
 }
 
 class _TestViewportOffset extends ViewportOffset {

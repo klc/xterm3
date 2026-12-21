@@ -23,6 +23,16 @@ abstract class BufferRange {
   /// Convert this range to segments of single lines.
   Iterable<BufferSegment> toSegments();
 
+  /// The segments of [toSegments] on the lines from [firstLine] to [lastLine],
+  /// both included. The ranges of this package step over the other lines
+  /// without visiting them, which is what a painter wants of a selection that
+  /// covers all of a long scrollback.
+  Iterable<BufferSegment> segmentsBetween(int firstLine, int lastLine) {
+    return toSegments().where(
+      (segment) => segment.line >= firstLine && segment.line <= lastLine,
+    );
+  }
+
   /// Returns true if the given[position] is within this range.
   bool contains(CellOffset position);
 

@@ -35,6 +35,24 @@ void main() {
       expect(segments[2].end, 12);
     });
 
+    test('segmentsBetween() gives the segments on those lines', () {
+      for (final range in [
+        BufferRangeBlock(CellOffset(4, 10), CellOffset(7, 14)),
+        BufferRangeBlock(CellOffset(7, 14), CellOffset(4, 10)),
+      ]) {
+        for (final (first, last) in [(0, 9), (0, 11), (11, 13), (13, 99)]) {
+          expect(
+            range.segmentsBetween(first, last).toList(),
+            range
+                .toSegments()
+                .where((s) => s.line >= first && s.line <= last)
+                .toList(),
+            reason: '$range from $first to $last',
+          );
+        }
+      }
+    });
+
     test('contains() works', () {
       final range = BufferRangeBlock(CellOffset(10, 10), CellOffset(10, 12));
 

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:xterm3/src/core/buffer/cell_offset.dart';
 import 'package:xterm3/src/core/buffer/range.dart';
 import 'package:xterm3/src/core/buffer/segment.dart';
@@ -13,9 +15,16 @@ class BufferRangeLine extends BufferRange {
   }
 
   @override
-  Iterable<BufferSegment> toSegments() sync* {
+  Iterable<BufferSegment> toSegments() {
     final self = normalized;
-    for (var i = self.begin.y; i <= self.end.y; i++) {
+    return segmentsBetween(self.begin.y, self.end.y);
+  }
+
+  @override
+  Iterable<BufferSegment> segmentsBetween(int firstLine, int lastLine) sync* {
+    final self = normalized;
+    final last = min(self.end.y, lastLine);
+    for (var i = max(self.begin.y, firstLine); i <= last; i++) {
       var startX = i == self.begin.y ? self.begin.x : null;
       var endX = i == self.end.y ? self.end.x : null;
       yield BufferSegment(this, i, startX, endX);

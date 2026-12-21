@@ -1015,6 +1015,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
     final cursor = _resolveCursorPaintState(effectFirstLine, effectLastLine);
     final selection = _controller.selectionFor(_terminal.buffer);
+    final searchHits = _visibleSearchHits(effectFirstLine, effectLastLine);
 
     _paintStaticBackgrounds(canvas, offset, effectFirstLine, effectLastLine);
     _paintOverlayBackgrounds(
@@ -1024,6 +1025,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       effectLastLine,
       cursor,
       selection,
+      searchHits,
     );
     _paintStaticForegrounds(
       canvas,
@@ -1039,6 +1041,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       effectLastLine,
       cursor,
       selection,
+      searchHits,
     );
 
     canvas.restore();
@@ -1122,6 +1125,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int lastLine,
     _CursorPaintState cursor,
     BufferRange? selection,
+    List<_SearchHit> searchHits,
   ) {
     if (_terminal.cursorLineHighlightMode &&
         _terminal.buffer.absoluteCursorY >= firstLine &&
@@ -1138,7 +1142,13 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       );
     }
 
-    _paintSearchHighlightBackgrounds(canvas, offset, firstLine, lastLine);
+    _paintSearchHighlightBackgrounds(
+      canvas,
+      offset,
+      searchHits,
+      firstLine,
+      lastLine,
+    );
 
     _paintHighlights(
       canvas,
@@ -1217,10 +1227,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int lastLine,
     _CursorPaintState cursor,
     BufferRange? selection,
+    List<_SearchHit> searchHits,
   ) {
     _paintSearchHighlightForegrounds(
       canvas,
       offset,
+      searchHits,
       firstLine,
       lastLine,
       cursorColumn: cursor.invertedColumn,
@@ -1459,19 +1471,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int firstLine,
     int lastLine,
   ) {
-    for (final segment in selection.toSegments()) {
-      if (segment.line >= _terminal.buffer.lines.length) {
-        break;
-      }
-
-      if (segment.line < firstLine) {
-        continue;
-      }
-
-      if (segment.line > lastLine) {
-        break;
-      }
-
+    for (final segment in selection.segmentsBetween(firstLine, lastLine)) {
       _paintSegment(canvas, offset, segment, _painter.selectionColor);
     }
   }
@@ -1486,19 +1486,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int? cursorColumn,
     Color? cursorForeground,
   }) {
-    for (final segment in selection.toSegments()) {
-      if (segment.line >= _terminal.buffer.lines.length) {
-        break;
-      }
-
-      if (segment.line < firstLine) {
-        continue;
-      }
-
-      if (segment.line > lastLine) {
-        break;
-      }
-
+    for (final segment in selection.segmentsBetween(firstLine, lastLine)) {
       final start = segment.start ?? 0;
       final end = segment.end ?? _terminal.viewWidth;
       final segmentOffset = getSegmentOffset(segment, offset);
@@ -1546,15 +1534,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         continue;
       }
 
-      for (var segment in range.toSegments()) {
-        if (segment.line < firstLine) {
-          continue;
-        }
-
-        if (segment.line > lastLine) {
-          break;
-        }
-
+      for (var segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintSegment(canvas, offset, segment, highlight.color);
       }
     }
@@ -1563,25 +1543,16 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void _paintSearchHighlightBackgrounds(
     Canvas canvas,
     Offset offset,
+    List<_SearchHit> searchHits,
     int firstLine,
     int lastLine,
   ) {
-    final highlights = _controller.searchHighlights;
-    for (var index = 0; index < highlights.length; index++) {
-      final range = _visibleSearchHighlightRange(
-        highlights[index],
-        firstLine,
-        lastLine,
-      );
-      if (range == null) continue;
-
-      final color = switch (index == _controller.currentSearchHighlight) {
+    for (final (:range, :isCurrent) in searchHits) {
+      final color = switch (isCurrent) {
         true => _painter.searchHitBackgroundCurrentColor,
         false => _painter.searchHitBackgroundColor,
       };
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) continue;
-        if (segment.line > lastLine) break;
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintSegment(canvas, offset, segment, color);
       }
     }
@@ -1590,6 +1561,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void _paintSearchHighlightForegrounds(
     Canvas canvas,
     Offset offset,
+    List<_SearchHit> searchHits,
     int firstLine,
     int lastLine, {
     required int? cursorColumn,
@@ -1597,18 +1569,8 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   }) {
     final clipPath = Path();
     final highlightedLines = <int>{};
-    for (final highlight in _controller.searchHighlights) {
-      final range = _visibleSearchHighlightRange(
-        highlight,
-        firstLine,
-        lastLine,
-      );
-      if (range == null) continue;
-
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) continue;
-        if (segment.line > lastLine) break;
-
+    for (final (:range, isCurrent: _) in searchHits) {
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
         final start = segment.start ?? 0;
         final end = segment.end ?? _terminal.viewWidth;
         final segmentOffset = getSegmentOffset(segment, offset);
@@ -1647,6 +1609,24 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     canvas.restore();
   }
 
+  /// The search highlights on screen. A search can have a hit on every line
+  /// of the scrollback, so a frame looks through them once and the passes
+  /// share the result.
+  List<_SearchHit> _visibleSearchHits(int firstLine, int lastLine) {
+    final hits = <_SearchHit>[];
+    var index = 0;
+    for (final highlight in _controller.searchHighlights) {
+      final range =
+          _visibleSearchHighlightRange(highlight, firstLine, lastLine);
+      if (range != null) {
+        final isCurrent = index == _controller.currentSearchHighlight;
+        hits.add((range: range, isCurrent: isCurrent));
+      }
+      index++;
+    }
+    return hits;
+  }
+
   BufferRangeLine? _visibleSearchHighlightRange(
     TerminalSearchHighlight highlight,
     int firstLine,
@@ -1683,15 +1663,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         continue;
       }
 
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) {
-          continue;
-        }
-
-        if (segment.line > lastLine) {
-          break;
-        }
-
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintUnderline(canvas, offset, segment, underline.color);
       }
     }
@@ -1738,6 +1710,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return _lineOrigin(paintOffset, segment.line, column: start);
   }
 }
+
+/// A search highlight on screen, and whether it is the current one.
+typedef _SearchHit = ({BufferRangeLine range, bool isCurrent});
 
 /// The cursor state the paint passes share, resolved once per frame by
 /// [RenderTerminal._resolveCursorPaintState].
