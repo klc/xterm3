@@ -592,6 +592,22 @@ void main() {
     expect(terminal.buffer.marginRight, 19);
   });
 
+  test('Terminal resets the margins of both screens', () {
+    for (final reset in ['\x1b[?69l', '\x1b[!p']) {
+      final terminal = Terminal()..resize(20, 10);
+
+      terminal.write('\x1b[?69h\x1b[3;8s\x1b[?1049h$reset\x1b[?1049l');
+
+      expect(terminal.buffer.marginLeft, 0, reason: reset);
+      expect(terminal.buffer.marginRight, 19, reason: reset);
+    }
+
+    final terminal = Terminal()..resize(20, 10);
+    terminal.write('\x1b[2;3r\x1b[?1049h\x1b[!p\x1b[?1049l');
+    expect(terminal.buffer.marginTop, 0);
+    expect(terminal.buffer.marginBottom, 9);
+  });
+
   test('Terminal ignores DECCOLM until mode 3 is enabled', () {
     final terminal = Terminal(maxLines: 10)..resize(4, 2);
     terminal.write('abc');

@@ -1136,8 +1136,10 @@ class Terminal
     _tabStops.reset();
     _charset.reset();
     _buffer.resetSavedCharset();
-    _buffer.resetVerticalMargins();
-    _buffer.resetHorizontalMargins();
+    for (final buffer in [_mainBuffer, _altBuffer]) {
+      buffer.resetVerticalMargins();
+      buffer.resetHorizontalMargins();
+    }
   }
 
   @override
@@ -2476,7 +2478,8 @@ class Terminal
     _modes._leftRightMarginMode = enabled;
     if (enabled) return;
 
-    _buffer.resetHorizontalMargins();
+    _mainBuffer.resetHorizontalMargins();
+    _altBuffer.resetHorizontalMargins();
   }
 
   /* OSC */
