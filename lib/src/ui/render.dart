@@ -804,8 +804,16 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// be called in [performLayout] after the viewport size has been updated.
   void _updateScrollOffset() {
     _offset.applyViewportDimension(_viewportHeight);
+    final previousMaxScrollExtent = _appliedMaxScrollExtent;
     _appliedMaxScrollExtent = _maxScrollExtent;
     _offset.applyContentDimensions(0, _appliedMaxScrollExtent);
+    // A taller view or a shorter buffer can bring the end to the viewport
+    // rather than the other way around. The position is then clamped without
+    // telling its listeners, so [_onScroll] does not see it arrive.
+    if (_appliedMaxScrollExtent < previousMaxScrollExtent &&
+        _scrollOffset >= _appliedMaxScrollExtent) {
+      _stickToBottom = true;
+    }
   }
 
   bool get _isComposingText {

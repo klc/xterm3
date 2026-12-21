@@ -139,6 +139,46 @@ void main() {
     expect(pos.pixels, pos.maxScrollExtent);
   });
 
+  testWidgets('a view that grows down to the bottom follows output',
+      (tester) async {
+    Widget app(Terminal t, double height) => MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 400, height: height, child: TerminalView(t)),
+          ),
+        );
+    final t = Terminal(maxLines: 10000);
+    await tester.pumpWidget(app(t, 200));
+    for (var i = 0; i < 100; i++) {
+      t.write('line $i\r\n');
+    }
+    await tester.pump();
+    final pos = _pos(tester);
+    pos.jumpTo(pos.maxScrollExtent - 40);
+    await tester.pump();
+
+    // Growing by less than the distance to the bottom leaves the view where
+    // it is.
+    await tester.pumpWidget(app(t, 220));
+    await tester.pumpAndSettle();
+    final held = pos.pixels;
+    expect(held, lessThan(pos.maxScrollExtent));
+    t.write('held\r\n');
+    await tester.pump();
+    expect(pos.pixels, held);
+
+    await tester.pumpWidget(app(t, 400));
+    await tester.pumpAndSettle();
+    expect(pos.pixels, pos.maxScrollExtent);
+    for (var i = 0; i < 5; i++) {
+      t.write('tail $i\r\n');
+      await tester.pump();
+    }
+    expect(pos.pixels, pos.maxScrollExtent);
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
+
   group('flick at the bottom while streaming', () {
     final platforms = TargetPlatformVariant({
       TargetPlatform.macOS,
