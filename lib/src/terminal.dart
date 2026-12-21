@@ -2060,9 +2060,6 @@ class Terminal
   @override
   void setEnableColumnMode(bool enabled) {
     _modes._enableColumnMode = enabled;
-    if (!enabled) return;
-
-    _buffer.resetViewport();
   }
 
   @override

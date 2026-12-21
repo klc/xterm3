@@ -657,6 +657,14 @@ void main() {
     expect(terminal.buffer.marginBottom, 9);
   });
 
+  test('Terminal keeps the screen when DECCOLM becomes allowed', () {
+    final terminal = Terminal(maxLines: 10)..resize(4, 2);
+    terminal.write('abc\x1b[?40h');
+
+    expect(terminal.buffer.lines[0].toString(), 'abc');
+    expect(terminal.buffer.cursorX, 3);
+  });
+
   test('Terminal ignores DECCOLM until mode 3 is enabled', () {
     final terminal = Terminal(maxLines: 10)..resize(4, 2);
     terminal.write('abc');
