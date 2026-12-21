@@ -4070,7 +4070,8 @@ void main() {
 
   test('Terminal reports rectangular checksums', () {
     final output = <String>[];
-    final terminal = Terminal(onOutput: output.add)..resize(3, 2);
+    final terminal = Terminal(onOutput: output.add, allowChecksumReport: true)
+      ..resize(3, 2);
 
     terminal.write('\x1b[1;1Habc\x1b[2;1Hdef');
     terminal.write('\x1b[1;1;1;1;1;2*y\x1b[2;1*y');
@@ -4307,7 +4308,8 @@ void main() {
 
   test('Terminal includes assigned normal colors in checksums', () {
     final output = <String>[];
-    final terminal = Terminal(onOutput: output.add)..resize(2, 1);
+    final terminal = Terminal(onOutput: output.add, allowChecksumReport: true)
+      ..resize(2, 1);
 
     terminal.write('\x1b[1;7;0,|A\x1b[1;1*y');
 

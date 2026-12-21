@@ -268,6 +268,7 @@ class Terminal
     this.reflowEnabled = true,
     this.wordSeparators,
     this.allowRemoteResize = false,
+    this.allowChecksumReport = false,
   });
 
   late final _parser = EscapeParser(this);
@@ -604,6 +605,14 @@ class Terminal
   /// size. When enabled, requested sizes are clamped to 1..1000 columns and
   /// rows.
   bool allowRemoteResize;
+
+  /// Whether the application may ask for the checksum of a screen rectangle
+  /// (DECRQCRA, `CSI Pid ; Pp ; Pt ; Pl ; Pb ; Pr * y`). false by default,
+  /// matching `GetChecksum` in xterm's `disallowedWindowOps`: asked for one
+  /// cell at a time, checksums read back whatever is on the screen, so any
+  /// text that reaches the terminal could collect it. Such requests get no
+  /// reply.
+  bool allowChecksumReport;
 
   /// Writes [bytes], UTF-8 output from the underlying program, to the
   /// terminal: [write] with the bytes decoded.
@@ -1368,7 +1377,7 @@ class Terminal
     int? bottom,
     int? right,
   ) {
-    if (page != 1) return;
+    if (!allowChecksumReport || page != 1) return;
     final checksum = _rectChecksum(
       top ?? 1,
       left ?? 1,

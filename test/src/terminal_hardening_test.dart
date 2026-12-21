@@ -2,6 +2,18 @@ import 'package:test/test.dart';
 import 'package:xterm3/xterm.dart';
 
 void main() {
+  test('DECRQCRA does not read the screen back by default', () {
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add)..resize(20, 5);
+
+    terminal.write('secret\x1b[1;1;1;1;1;1*y\x1b[1*y');
+    expect(output, isEmpty);
+
+    terminal.allowChecksumReport = true;
+    terminal.write('\x1b[1;1;1;1;1;1*y');
+    expect(output, hasLength(1));
+  });
+
   group('remote resize', () {
     const sequences = {
       'CSI 8 t': '\x1b[8;1;1t',
