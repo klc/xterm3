@@ -1225,7 +1225,12 @@ class Terminal
 
   @override
   void setCursorX(int x) {
-    _buffer.setCursorX(_modes._originMode ? x + _buffer.marginLeft : x);
+    // setCursor treats y as relative to the top margin in origin mode, and
+    // outside of it lets x leave the left and right margins.
+    final y = _modes._originMode
+        ? _buffer.cursorY - _buffer.marginTop
+        : _buffer.cursorY;
+    _buffer.setCursor(x, y);
   }
 
   @override

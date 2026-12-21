@@ -230,6 +230,27 @@ void main() {
       expect(terminal.buffer.cursorY, 2);
     });
 
+    test('CHA and HPA leave the margins outside origin mode', () {
+      for (final set in ['G', '`']) {
+        final terminal = Terminal()..resize(40, 10);
+        terminal.write('\x1b[?69h\x1b[10;20s\x1b[3;15H');
+
+        terminal.write('\x1b[2$set');
+        expect(terminal.buffer.cursorX, 1);
+        terminal.write('\x1b[3;15H\x1b[30$set');
+        expect(terminal.buffer.cursorX, 29);
+        expect(terminal.buffer.cursorY, 2);
+      }
+    });
+
+    test('CHA keeps the row in origin mode', () {
+      final terminal = Terminal()..resize(40, 10);
+      terminal.write('\x1b[4;8r\x1b[?6h\x1b[2;1H\x1b[5G');
+
+      expect(terminal.buffer.cursorX, 4);
+      expect(terminal.buffer.cursorY, 4);
+    });
+
     test('CHA and HPA are relative to the left margin', () {
       final terminal = setUp()..write('\x1b[3;1H');
 
