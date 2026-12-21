@@ -330,6 +330,60 @@ void main() {
       controller.dispose();
     });
 
+    testWidgets('double tap works after a double tap that became a drag', (
+      tester,
+    ) async {
+      final terminal = Terminal(maxLines: 20)..resize(20, 5);
+      terminal.write('hello world');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester
+          .pumpWidget(harness(terminal: terminal, controller: controller));
+      await tester.pump();
+      final rt = viewKey.currentState!.renderTerminal;
+      final global = globalOf(tester, cellCenter(rt, 1, 0));
+
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(
+        global,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(kPressTimeout + const Duration(milliseconds: 20));
+      await gesture.moveBy(Offset(rt.cellSize.width * 6, 0));
+      await gesture.up();
+      await tester.pump(kDoubleTapTimeout);
+      controller.clearSelection();
+
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      expect(terminal.buffer.getText(controller.selection), 'hello');
+      await tester.pump(kDoubleTapTimeout);
+    });
+
+    testWidgets('a tap elsewhere does not cut the next double tap short', (
+      tester,
+    ) async {
+      final terminal = Terminal(maxLines: 20)..resize(40, 5);
+      terminal.write('hello ${' ' * 20}world');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester
+          .pumpWidget(harness(terminal: terminal, controller: controller));
+      await tester.pump();
+      final rt = viewKey.currentState!.renderTerminal;
+      final first = globalOf(tester, cellCenter(rt, 1, 0));
+      final second = globalOf(tester, cellCenter(rt, 28, 0));
+
+      await tester.tapAt(first, kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapTimeout * 0.7);
+      await tester.tapAt(second, kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapTimeout * 0.7);
+      await tester.tapAt(second, kind: PointerDeviceKind.mouse);
+      expect(controller.selection, isNotNull);
+      expect(terminal.buffer.getText(controller.selection), 'world');
+      await tester.pump(kDoubleTapTimeout);
+    });
+
     testWidgets(
       'double tap is suppressed while the application handles taps',
       (tester) async {

@@ -93,6 +93,9 @@ class _TerminalGestureDetectorState extends State<TerminalGestureDetector> {
   void _handleTapDown(TapDownDetails details) {
     widget.onTapDown?.call(details);
 
+    // Still set if the last repeated tap turned into a drag and never came up.
+    _isRepeatedTap = false;
+
     final timer = _doubleTapTimer;
     if (timer != null && _isWithinDoubleTapTolerance(details.globalPosition)) {
       _tapCount++;
@@ -121,6 +124,7 @@ class _TerminalGestureDetectorState extends State<TerminalGestureDetector> {
     widget.onSingleTapUp?.call(details);
     _lastTapOffset = details.globalPosition;
     _tapCount = 1;
+    _doubleTapTimer?.cancel();
     _doubleTapTimer = Timer(kDoubleTapTimeout, _doubleTapTimeout);
     _isRepeatedTap = false;
   }
