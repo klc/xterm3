@@ -494,6 +494,21 @@ void main() {
       expect(output, ['\x1b[13~', '\x1b[13;2~', '\x1b[13;1:3~']);
     });
 
+    test('keeps Super on functional keys in Kitty mode', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.keyInput(TerminalKey.arrowRight, superKey: true);
+      expect(output, ['\x1b[C']);
+      output.clear();
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.arrowRight, superKey: true);
+      terminal.keyInput(TerminalKey.delete, superKey: true, shift: true);
+
+      expect(output, ['\x1b[1;9C', '\x1b[3;10~']);
+    });
+
     test('encodes modified keypad Enter as the main Enter key', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);

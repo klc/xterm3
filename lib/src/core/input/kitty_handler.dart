@@ -351,7 +351,9 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
   bool _isKeytabUnfit(TerminalKeyboardEvent event) {
     // The legacy CSI 1 ; 2 R is a cursor position report too, so the protocol
     // dropped it for CSI 13 ~.
-    return event.key == TerminalKey.f3;
+    if (event.key == TerminalKey.f3) return true;
+    // The keytab does not know Super and would drop it.
+    return event.superKey;
   }
 
   int? _controlKeyCode(TerminalKey key) {
