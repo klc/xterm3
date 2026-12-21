@@ -307,8 +307,12 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
   }
 
   String? _functionalSequence(TerminalKeyboardEvent event, int mode) {
-    if (event.type == TerminalKeyEventType.press ||
-        mode & _reportEventTypes == 0) {
+    if (!_reportsRelease(event, mode)) {
+      return null;
+    }
+    final reportsEventType = event.type != TerminalKeyEventType.press &&
+        mode & _reportEventTypes != 0;
+    if (!reportsEventType && !_isKeytabUnfit(event)) {
       return null;
     }
     final mapping = switch (event.key) {
@@ -324,7 +328,7 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       TerminalKey.arrowDown => ('1', 'B'),
       TerminalKey.f1 => ('1', 'P'),
       TerminalKey.f2 => ('1', 'Q'),
-      TerminalKey.f3 => ('1', 'R'),
+      TerminalKey.f3 => ('13', '~'),
       TerminalKey.f4 => ('1', 'S'),
       TerminalKey.f5 => ('15', '~'),
       TerminalKey.f6 => ('17', '~'),
@@ -340,6 +344,14 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       return null;
     }
     return _sequence(mapping.$1, event, terminator: mapping.$2);
+  }
+
+  /// Whether the legacy sequence of a functional key press, which the keytab
+  /// otherwise supplies, says something else under this protocol.
+  bool _isKeytabUnfit(TerminalKeyboardEvent event) {
+    // The legacy CSI 1 ; 2 R is a cursor position report too, so the protocol
+    // dropped it for CSI 13 ~.
+    return event.key == TerminalKey.f3;
   }
 
   int? _controlKeyCode(TerminalKey key) {

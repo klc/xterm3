@@ -475,6 +475,25 @@ void main() {
       expect(output, ['\x1b[57376u', '\x1b[57399;3u', '\x1b[57414;2u']);
     });
 
+    test('encodes F3 so that it is not a cursor position report in Kitty mode',
+        () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.keyInput(TerminalKey.f3, shift: true);
+      expect(output, ['\x1b[1;2R']);
+      output.clear();
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.f3);
+      terminal.keyInput(TerminalKey.f3, shift: true);
+      terminal.keyInput(TerminalKey.f3, type: TerminalKeyEventType.release);
+      terminal.write('\x1b[=3u');
+      terminal.keyInput(TerminalKey.f3, type: TerminalKeyEventType.release);
+
+      expect(output, ['\x1b[13~', '\x1b[13;2~', '\x1b[13;1:3~']);
+    });
+
     test('encodes modified keypad Enter as the main Enter key', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
