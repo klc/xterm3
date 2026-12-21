@@ -18,7 +18,7 @@ bool get platformInputMethodNeedsUnhandledKeys =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
 class CustomTextEdit extends StatefulWidget {
-  CustomTextEdit({
+  const CustomTextEdit({
     super.key,
     required this.child,
     required this.onInsert,
@@ -30,16 +30,11 @@ class CustomTextEdit extends StatefulWidget {
     this.autofocus = false,
     this.readOnly = false,
     // this.initEditingState = TextEditingValue.empty,
-    int? viewId,
     this.inputType = TextInputType.text,
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
-  }) : viewId = viewId ?? PlatformDispatcher.instance.implicitView?.viewId {
-    if (this.viewId == null) {
-      throw Exception('Cannot open input connection without a valid viewId.');
-    }
-  }
+  });
 
   final Widget child;
 
@@ -66,8 +61,6 @@ class CustomTextEdit extends StatefulWidget {
   final Brightness keyboardAppearance;
 
   final bool deleteDetection;
-
-  final int? viewId;
 
   @override
   CustomTextEditState createState() => CustomTextEditState();
@@ -312,7 +305,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       _endEditing();
 
       final config = TextInputConfiguration(
-        viewId: widget.viewId,
+        viewId: View.of(context).viewId,
         inputType: widget.inputType,
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,

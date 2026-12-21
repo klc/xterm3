@@ -1,3 +1,5 @@
+import 'dart:ui' show Scene, SemanticsUpdate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -573,6 +575,21 @@ void main() {
     expect(output, ['a']);
   });
 
+  testWidgets('the connection is opened for the view the widget is in', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrapWithView: false,
+      View(
+        view: _SecondView(tester.view),
+        child: MaterialApp(home: TerminalView(Terminal(), autofocus: true)),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.testTextInput.setClientArgs!['viewId'], _SecondView.id);
+  });
+
   for (final enable in [true, false]) {
     testWidgets(
         'turning deleteDetection ${enable ? 'on' : 'off'} keeps the '
@@ -1022,4 +1039,26 @@ void main() {
       expect(output.join(), '\x1b[200~a\nb\x1b[201~');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
+}
+
+/// Another view of the platform, as a second window has, on top of the test's.
+class _SecondView extends TestFlutterView {
+  _SecondView(TestFlutterView view)
+      : super(
+          view: view,
+          platformDispatcher: view.platformDispatcher,
+          display: view.display,
+        );
+
+  static const id = 100;
+
+  @override
+  int get viewId => id;
+
+  // The engine only knows the real view.
+  @override
+  void render(Scene scene, {Size? size}) {}
+
+  @override
+  void updateSemantics(SemanticsUpdate update) {}
 }
