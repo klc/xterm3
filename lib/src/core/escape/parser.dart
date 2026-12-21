@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:xterm3/src/core/color.dart';
 import 'package:xterm3/src/core/mouse/mode.dart';
+import 'package:xterm3/src/core/state.dart';
 import 'package:xterm3/src/core/escape/handler.dart';
 import 'package:xterm3/src/core/escape/mixed_width_text_handler.dart';
 import 'package:xterm3/src/utils/ascii.dart';
@@ -2453,6 +2454,16 @@ class EscapeParser {
     }
   }
 
+  /// Resetting a mouse encoding other than the active one has no effect, as in
+  /// xterm.
+  void _resetMouseReportMode(MouseReportMode mode) {
+    if (handler case final TerminalState state
+        when state.mouseReportMode != mode) {
+      return;
+    }
+    handler.setMouseReportMode(MouseReportMode.normal);
+  }
+
   void _setDecMode(int mode, bool enabled) {
     switch (mode) {
       case 1:
@@ -2511,21 +2522,21 @@ class EscapeParser {
       case 1005:
         return enabled
             ? handler.setMouseReportMode(MouseReportMode.utf)
-            : handler.setMouseReportMode(MouseReportMode.normal);
+            : _resetMouseReportMode(MouseReportMode.utf);
       case 1006:
         return enabled
             ? handler.setMouseReportMode(MouseReportMode.sgr)
-            : handler.setMouseReportMode(MouseReportMode.normal);
+            : _resetMouseReportMode(MouseReportMode.sgr);
       case 1007:
         return handler.setAltBufferMouseScrollMode(enabled);
       case 1015:
         return enabled
             ? handler.setMouseReportMode(MouseReportMode.urxvt)
-            : handler.setMouseReportMode(MouseReportMode.normal);
+            : _resetMouseReportMode(MouseReportMode.urxvt);
       case 1016:
         return enabled
             ? handler.setMouseReportMode(MouseReportMode.sgrPixels)
-            : handler.setMouseReportMode(MouseReportMode.normal);
+            : _resetMouseReportMode(MouseReportMode.sgrPixels);
       case 1035:
         return handler.setIgnoreKeypadWithNumLockMode(enabled);
       case 1036:

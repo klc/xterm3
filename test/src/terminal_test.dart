@@ -3780,6 +3780,30 @@ void main() {
     ]);
   });
 
+  test('Terminal saves and restores the mouse modes as one value each', () {
+    final terminal = Terminal();
+
+    terminal.write('\x1b[?1002h\x1b[?1006h');
+    terminal.write('\x1b[?1000;1002;1003;1005;1006;1015s');
+    terminal.write('\x1b[?1002l\x1b[?1006l');
+    expect(terminal.mouseMode, MouseMode.none);
+    expect(terminal.mouseReportMode, MouseReportMode.normal);
+
+    terminal.write('\x1b[?1000;1002;1003;1005;1006;1015r');
+    expect(terminal.mouseMode, MouseMode.upDownScrollDrag);
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+  });
+
+  test('Terminal resets a mouse encoding only while it is active', () {
+    final terminal = Terminal();
+
+    terminal.write('\x1b[?1006h\x1b[?1005l\x1b[?1015l\x1b[?1016l');
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+
+    terminal.write('\x1b[?1006l');
+    expect(terminal.mouseReportMode, MouseReportMode.normal);
+  });
+
   test('Terminal reports ANSI and DEC private mode states', () {
     final output = <String>[];
     final terminal = Terminal(onOutput: output.add);

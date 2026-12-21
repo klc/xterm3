@@ -462,6 +462,11 @@ class Terminal
 
   final _savedDecModes = <int, bool>{};
 
+  /// The XTSAVE slots of the mouse modes. The modes of each kind exclude each
+  /// other, so all of them save and restore one value, as in xterm.
+  MouseMode? _savedMouseMode;
+  MouseReportMode? _savedMouseReportMode;
+
   String? _title;
 
   final _titleStack = <String?>[];
@@ -1088,6 +1093,8 @@ class Terminal
     _cursorStyle.semanticAttrs = 0;
     _modes.reset();
     _savedDecModes.clear();
+    _savedMouseMode = null;
+    _savedMouseReportMode = null;
     _assignedColors.clear();
     _resetColorOverrides();
     _title = null;
@@ -2283,6 +2290,15 @@ class Terminal
 
   @override
   void saveDecMode(int mode) {
+    switch (mode) {
+      case 9 || 1000 || 1002 || 1003:
+        _savedMouseMode = _modes._mouseMode;
+        return;
+      case 1005 || 1006 || 1015 || 1016:
+        _savedMouseReportMode = _modes._mouseReportMode;
+        return;
+    }
+
     final state = _decModeEnabled(mode);
     if (state == null) return;
 
@@ -2291,6 +2307,15 @@ class Terminal
 
   @override
   void restoreDecMode(int mode) {
+    switch (mode) {
+      case 9 || 1000 || 1002 || 1003:
+        if (_savedMouseMode case final saved?) setMouseMode(saved);
+        return;
+      case 1005 || 1006 || 1015 || 1016:
+        if (_savedMouseReportMode case final saved?) setMouseReportMode(saved);
+        return;
+    }
+
     final state = _savedDecModes[mode];
     if (state == null) return;
 
@@ -2305,7 +2330,6 @@ class Terminal
       6 => _modes._originMode,
       7 => _modes._autoWrapMode,
       8 => _modes._autoRepeatMode,
-      9 => _modes._mouseMode == MouseMode.clickOnly,
       12 || 13 => _modes._cursorBlinkMode,
       25 => _modes._cursorVisibleMode,
       40 => _modes._enableColumnMode,
@@ -2314,15 +2338,8 @@ class Terminal
       66 => _modes._appKeypadMode,
       67 => _modes._backarrowKeyMode,
       69 => _modes._leftRightMarginMode,
-      1000 => _modes._mouseMode == MouseMode.upDownScroll,
-      1002 => _modes._mouseMode == MouseMode.upDownScrollDrag,
-      1003 => _modes._mouseMode == MouseMode.upDownScrollMove,
       1004 => _modes._reportFocusMode,
-      1005 => _modes._mouseReportMode == MouseReportMode.utf,
-      1006 => _modes._mouseReportMode == MouseReportMode.sgr,
       1007 => _modes._altBufferMouseScrollMode,
-      1015 => _modes._mouseReportMode == MouseReportMode.urxvt,
-      1016 => _modes._mouseReportMode == MouseReportMode.sgrPixels,
       1035 => _modes._ignoreKeypadWithNumLockMode,
       1036 => _modes._altEscPrefixMode,
       1039 => _modes._altSendsEscapeMode,
@@ -2350,11 +2367,6 @@ class Terminal
         return setAutoWrapMode(enabled);
       case 8:
         return setAutoRepeatMode(enabled);
-      case 9:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.clickOnly,
-          false => MouseMode.none,
-        });
       case 12:
       case 13:
         return setCursorBlinkMode(enabled);
@@ -2377,45 +2389,10 @@ class Terminal
         return setBackarrowKeyMode(enabled);
       case 69:
         return setLeftRightMarginMode(enabled);
-      case 1000:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScroll,
-          false => MouseMode.none,
-        });
-      case 1002:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScrollDrag,
-          false => MouseMode.none,
-        });
-      case 1003:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScrollMove,
-          false => MouseMode.none,
-        });
       case 1004:
         return setReportFocusMode(enabled);
-      case 1005:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.utf,
-          false => MouseReportMode.normal,
-        });
-      case 1006:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.sgr,
-          false => MouseReportMode.normal,
-        });
       case 1007:
         return setAltBufferMouseScrollMode(enabled);
-      case 1015:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.urxvt,
-          false => MouseReportMode.normal,
-        });
-      case 1016:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.sgrPixels,
-          false => MouseReportMode.normal,
-        });
       case 1035:
         return setIgnoreKeypadWithNumLockMode(enabled);
       case 1036:
