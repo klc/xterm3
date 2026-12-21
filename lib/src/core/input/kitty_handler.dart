@@ -264,11 +264,16 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
     TerminalKeyboardEvent event,
     int characterCode,
   ) {
+    // "The shifted key must be present only if shift is also present in the
+    // modifiers": Caps Lock and AltGr change the text as well.
+    if (!event.shift) {
+      return null;
+    }
     final text = event.text;
     if (text == null) {
       final isLetter = event.key.index >= TerminalKey.keyA.index &&
           event.key.index <= TerminalKey.keyZ.index;
-      if (event.shift && isLetter) {
+      if (isLetter) {
         return characterCode - 32;
       }
       return null;

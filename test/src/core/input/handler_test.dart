@@ -462,6 +462,17 @@ void main() {
       expect(output, ['\x1b[97:65;2u']);
     });
 
+    test('reports a Kitty shifted key only with Shift', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.write('\x1b[=12u');
+      terminal.keyInput(TerminalKey.keyA, capsLock: true, text: 'A');
+      terminal.keyInput(TerminalKey.keyA, shift: true, text: 'A');
+
+      expect(output, ['\x1b[97;65u', '\x1b[97:65;2u']);
+    });
+
     test('uses Kitty functional and numpad key codes', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
