@@ -67,6 +67,110 @@ void main() {
     expect(written, 'ls\r'.codeUnits);
   });
 
+  group('cancelling a session', () {
+    late StreamController<Uint8List> stdout;
+    late List<int> written;
+    late StringBuffer shown;
+    late ZModemMux mux;
+
+    setUp(() {
+      stdout = StreamController<Uint8List>();
+      final stdin = StreamController<List<int>>();
+      written = <int>[];
+      stdin.stream.listen(written.addAll);
+      shown = StringBuffer();
+      mux = ZModemMux(stdin: stdin.sink, stdout: stdout.stream);
+      mux.onTerminalInput = shown.write;
+    });
+
+    Future<void> feed(String text) async {
+      stdout.add(latin1.encode(text));
+      await pumpEventQueue();
+    }
+
+    Future<void> expectTerminalIsBack() async {
+      expect(written, List.filled(8, 0x18));
+      written.clear();
+      shown.clear();
+      await feed('prompt\$ ');
+      expect(shown.toString(), 'prompt\$ ');
+      mux.terminalWrite('ls\r');
+      await pumpEventQueue();
+      expect(written, 'ls\r'.codeUnits);
+    }
+
+    test('Ctrl+C leaves a session nothing answers', () async {
+      await feed('**\x18B00000000000000\r\x8a\x11');
+      written.clear();
+      mux.terminalWrite('ls\r');
+      await pumpEventQueue();
+      expect(written, isEmpty);
+
+      mux.terminalWrite('\x03');
+      await pumpEventQueue();
+      await expectTerminalIsBack();
+    });
+
+    test('while a file is being received ends its stream', () async {
+      final received = <int>[];
+      var done = false;
+      late ZModemOffer offer;
+      mux.onFileOffer = (value) {
+        offer = value;
+        value.accept(0).listen(received.addAll, onDone: () => done = true);
+      };
+      await feed('**\x18B00000000000000\r\x8a\x11');
+      await feed('*\x18A\x04\x00\x00\x00\x00\x00\x00');
+      await feed('f\x009 0 0 0 1 9\x00\x18k\x00\x00');
+      await feed('*\x18A\x0a\x00\x00\x00\x00\x00\x00');
+      await feed('data\x18i\x00\x00');
+      expect(received, 'data'.codeUnits);
+
+      written.clear();
+      mux.cancel();
+      await pumpEventQueue();
+      expect(done, isTrue);
+      await expectTerminalIsBack();
+
+      // A dialog the user answers after cancelling.
+      offer.skip();
+      expect(await offer.accept(0).isEmpty, isTrue);
+    });
+
+    test('while a file is being sent stops reading it', () async {
+      final file = StreamController<Uint8List>();
+      mux.onFileRequest = () async => [
+            ZModemCallbackOffer(
+              ZModemFileInfo(pathname: 'a', length: 3000),
+              onAccept: (_) => file.stream,
+            ),
+          ];
+      await feed('**\x18B0100000000aa51\r\x8a\x11');
+      await feed('**\x18B0900000000a87c\r\x8a\x11');
+      file.add(Uint8List(1000));
+      await pumpEventQueue();
+
+      written.clear();
+      mux.cancel();
+      await pumpEventQueue();
+      expect(file.hasListener, isFalse);
+      await expectTerminalIsBack();
+    });
+
+    test('while the files to send are being picked', () async {
+      final picked = Completer<Iterable<ZModemOffer>>();
+      mux.onFileRequest = () => picked.future;
+      await feed('**\x18B0100000000aa51\r\x8a\x11');
+
+      written.clear();
+      mux.cancel();
+      picked.complete([]);
+      await pumpEventQueue();
+      expect(shown.toString(), isEmpty);
+      await expectTerminalIsBack();
+    });
+  });
+
   test('listIndexOf finds a match at the very end', () {
     expect([1, 2, 3].listIndexOf([2, 3]), 1);
     expect([1, 2, 3].listIndexOf([1, 2, 3]), 0);

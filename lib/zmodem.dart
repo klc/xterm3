@@ -96,12 +96,31 @@ class ZModemMux {
   /// sent. [stdin] takes nothing else until this is closed.
   StreamController<Uint8List>? _sendSink;
 
-  /// Writes terminal output to the underlying connection. [input] may be
-  /// buffered if a ZModem session is active.
+  /// Writes terminal output to the underlying connection. [input] is dropped
+  /// while a ZModem session is active, except for Ctrl+C, which calls [cancel].
   void terminalWrite(String input) {
+    if (_session != null && input == '\x03') {
+      cancel();
+      return;
+    }
     if (_session == null && _sendSink == null) {
       stdin.add(utf8.encode(input));
     }
+  }
+
+  /// Cancels the active ZModem session, if any, and returns the connection to
+  /// the terminal. The stream of a file being received ends where it was.
+  ///
+  /// Also the way out of a session that no ZModem program is behind: printing
+  /// a file that contains the start sequence is enough to begin one.
+  void cancel() {
+    if (_session == null) return;
+    _session = null;
+    if (_sendSink == null) {
+      stdin.add(_zmodemAbort);
+    }
+    _abortSending();
+    _reset();
   }
 
   /// This is the entry point of multiplexing, dispatching data to ZModem or
@@ -142,8 +161,9 @@ class ZModemMux {
   }
 
   void _handleZModem(Uint8List chunk) async {
+    final session = _session!;
     try {
-      for (final event in _session!.receive(chunk)) {
+      for (final event in session.receive(chunk)) {
         /// remote is sz
         if (event is ZFileOfferedEvent) {
           _handleZFileOfferedEvent(event);
@@ -163,6 +183,9 @@ class ZModemMux {
         } else if (event is ZFileSkippedEvent) {
           _handleFileSkippedEvent(event);
         }
+
+        // Cancelled while the event was being handled.
+        if (_session != session && !session.isFinished) return;
 
         _flush();
       }
@@ -204,8 +227,11 @@ class ZModemMux {
   }
 
   Future<void> _handleFileRequestEvent(ZReadyToSendEvent event) async {
-    _fileOffers ??= (await onFileRequest?.call())?.iterator;
+    final session = _session;
+    final offers = _fileOffers ?? (await onFileRequest?.call())?.iterator;
+    if (_session != session) return;
 
+    _fileOffers = offers;
     _moveToNextOffer();
   }
 
@@ -269,9 +295,11 @@ class ZModemMux {
   /// Creates a [ZModemOffer] ƒrom the info from remote peer that can be used
   /// by local client to accept or skip the file.
   ZModemOffer _createRemoteOffer(ZModemFileInfo fileInfo) {
+    final session = _session;
     return ZModemCallbackOffer(
       fileInfo,
       onAccept: (offset) {
+        if (_session != session) return const Stream.empty();
         _session!.acceptFile(offset);
         _flush();
 
@@ -279,6 +307,7 @@ class ZModemMux {
         return _receiveSink!.stream;
       },
       onSkip: () {
+        if (_session != session) return;
         _session!.skipFile();
         _flush();
       },
@@ -298,8 +327,9 @@ class ZModemMux {
 
   Future<void> _closeReceiveSink() async {
     _stdoutSubscription.resume();
-    await _receiveSink?.close();
+    final receiveSink = _receiveSink;
     _receiveSink = null;
+    await receiveSink?.close();
   }
 
   /// Requests remote to close the session.
@@ -309,9 +339,9 @@ class ZModemMux {
 
   /// Clears all ZModem state.
   Future<void> _reset() async {
-    await _closeReceiveSink();
     _fileOffers = null;
     _session = null;
+    await _closeReceiveSink();
   }
 
   /// Sends all pending data packets to the remote. No data is automatically
