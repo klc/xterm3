@@ -85,6 +85,19 @@ void main() {
       expect(output, ['\x1bOq', '\x1bOk', '\x1bOM', '\x1bOX', '\x1bOl']);
     });
 
+    test('charInput sends Alt plus a letter in the case it was given', () {
+      final output = <String>[];
+      final terminal = Terminal(
+        onOutput: output.add,
+        platform: TerminalTargetPlatform.linux,
+      );
+
+      expect(terminal.charInput(0x62, alt: true), isTrue);
+      terminal.keyInput(TerminalKey.keyB, alt: true, text: 'b');
+
+      expect(output, ['\x1bb', '\x1bb']);
+    });
+
     test('honors ANSI keyboard action mode', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
