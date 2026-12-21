@@ -36,6 +36,12 @@ mixin Observable {
   }
 
   void clearListeners() {
+    // notifyListeners() may be walking the list by index: see [_listeners].
+    if (_notifyDepth > 0) {
+      _listeners.fillRange(0, _listeners.length, null);
+      _compactionPending = true;
+      return;
+    }
     _listeners.clear();
   }
 

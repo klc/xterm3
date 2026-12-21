@@ -45,6 +45,25 @@ void main() {
     expect(calls, [1, 2, 1, 2, 3]);
   });
 
+  test('Observable allows a listener to clear all listeners', () {
+    final observable = _TestObservable();
+    final calls = <int>[];
+
+    observable.addListener(() {
+      calls.add(1);
+      observable.clearListeners();
+    });
+    observable.addListener(() => calls.add(2));
+
+    expect(observable.notifyListeners, returnsNormally);
+    expect(calls, [1]);
+    expect(observable.listeners, isEmpty);
+
+    observable.addListener(() => calls.add(3));
+    observable.notifyListeners();
+    expect(calls, [1, 3]);
+  });
+
   test(
     'Observable allows a listener to both add and remove listeners during '
     'notification without throwing',
