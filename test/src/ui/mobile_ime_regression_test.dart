@@ -542,6 +542,38 @@ void main() {
     });
   }
 
+  for (final enable in [true, false]) {
+    testWidgets(
+        'turning deleteDetection ${enable ? 'on' : 'off'} keeps the '
+        'text around it intact', (tester) async {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+      Widget view({required bool deleteDetection}) {
+        return MaterialApp(
+          home: TerminalView(
+            terminal,
+            autofocus: true,
+            deleteDetection: deleteDetection,
+          ),
+        );
+      }
+
+      await tester.pumpWidget(view(deleteDetection: !enable));
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump();
+      compose(tester, enable ? '' : '  ', 'ls', collapsed: false);
+
+      await tester.pumpWidget(view(deleteDetection: enable));
+      await tester.pump();
+      expect(output, ['ls']);
+
+      // The keyboard appends to the text the framework last gave it.
+      final platformText = tester.testTextInput.editingState!['text'] as String;
+      compose(tester, platformText, 'a', collapsed: true);
+      expect(output, ['ls', 'a']);
+    });
+  }
+
   // A keyboard can move the caret inside the sentinel without changing the
   // text: HeliBoard's space-bar swipe calls setSelection, an iOS two-finger
   // select calls setSelectedTextRange. The next commitText then inserts at

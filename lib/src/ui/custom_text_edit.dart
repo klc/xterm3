@@ -146,6 +146,11 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       widget.focusNode.addListener(_onFocusChange);
     }
 
+    if (widget.deleteDetection != oldWidget.deleteDetection) {
+      // The platform text still has, or lacks, the other mode's sentinel.
+      _resetEditingState();
+    }
+
     if (!_shouldCreateInputConnection) {
       _closeInputConnectionIfNeeded();
     } else {

@@ -350,6 +350,10 @@ class TerminalViewState extends State<TerminalView> {
       if (_reportedFocus) oldWidget.terminal.focusInput(false);
       _reportedFocus = widget.terminal.focused;
     }
+    if (oldWidget.deleteDetection != widget.deleteDetection) {
+      // Before the text edit measures the composition by the new sentinel.
+      commitComposing();
+    }
     if (oldWidget.focusNode != widget.focusNode) {
       _focusNode.removeListener(_reportFocusChange);
       if (oldWidget.focusNode == null) {
