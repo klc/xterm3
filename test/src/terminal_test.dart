@@ -2820,6 +2820,31 @@ void main() {
     expect(terminal.semanticPromptLineAfter(-1), 0);
   });
 
+  test('Terminal records semantic prompts in linear time', () {
+    final terminal = Terminal(maxLines: 1000)..resize(20, 4);
+
+    // The prompt marker sits in the last column, so validating one anchor
+    // reads the whole row.
+    for (var i = 0; i < 1000; i++) {
+      terminal.write('\n\x1b[20G\x1b]133;P\x07');
+    }
+
+    // Validating every anchor for every prompt reads about ten million cells,
+    // validating the two ends about 40 a prompt.
+    expect(terminal.debugSemanticPromptScanCells, lessThan(100000));
+    expect(terminal.isSemanticPromptLine(500), isTrue);
+  });
+
+  test('Terminal records prompts on alternating lines in linear time', () {
+    final terminal = Terminal(maxLines: 100)..resize(20, 4);
+
+    for (var i = 0; i < 2000; i++) {
+      terminal.write('\x1b[${i % 2 + 1};20H\x1b]133;P\x07');
+    }
+
+    expect(terminal.debugSemanticPromptScanCells, lessThan(200000));
+  });
+
   test('Terminal replaces an erased semantic prompt index', () {
     final terminal = Terminal(maxLines: 20)..resize(12, 4);
 

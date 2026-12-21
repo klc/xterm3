@@ -333,6 +333,10 @@ class Terminal
   final _semanticPrompt = _SemanticPromptTracker();
   final Queue<CellAnchor> _semanticPromptAnchors = Queue<CellAnchor>();
 
+  /// Count of `getSemanticContent` cell inspections spent validating prompt
+  /// anchors. Exposed via [debugSemanticPromptScanCells] for tests only.
+  int _semanticPromptScanCellsForTesting = 0;
+
   int _nextHyperlinkId = 1;
 
   int get colorRevision => _colors._colorRevision;
@@ -3206,22 +3210,40 @@ class Terminal
     onSemanticPrompt?.call(state);
   }
 
+  /// The number of cell inspections spent validating prompt anchors so far.
+  /// Exposed only so a test can assert this stays linear in the number of
+  /// prompts; not part of the public API surface.
+  @visibleForTesting
+  int get debugSemanticPromptScanCells => _semanticPromptScanCellsForTesting;
+
   void _recordSemanticPromptAnchor() {
     if (!identical(_buffer, _mainBuffer)) return;
-    _pruneSemanticPromptAnchors();
 
-    final last = switch (_semanticPromptAnchors.isEmpty) {
-      true => null,
-      false => _semanticPromptAnchors.last,
-    };
-    if (last != null &&
-        _isValidSemanticPromptAnchor(last) &&
-        last.y == _mainBuffer.absoluteCursorY) {
+    // Only the ends are checked for every prompt: validating the whole queue
+    // here would make a stream of prompts quadratic. The front lets go of
+    // evicted lines, the back is what the duplicate check compares against.
+    while (_semanticPromptAnchors.isNotEmpty &&
+        !_isValidSemanticPromptAnchor(_semanticPromptAnchors.first)) {
+      _semanticPromptAnchors.removeFirst().dispose();
+    }
+    while (_semanticPromptAnchors.isNotEmpty &&
+        !_isValidSemanticPromptAnchor(_semanticPromptAnchors.last)) {
+      _semanticPromptAnchors.removeLast().dispose();
+    }
+    if (_semanticPromptAnchors.isNotEmpty &&
+        _semanticPromptAnchors.last.y == _mainBuffer.absoluteCursorY) {
       return;
     }
 
-    while (_semanticPromptAnchors.length >= _mainBuffer.lines.maxLength) {
-      _semanticPromptAnchors.removeFirst().dispose();
+    // Stale anchors in the middle may take up to one more capacity, so a full
+    // prune runs at most once per `maxLength` prompts and cannot leave the
+    // cap evicting live anchors in their place.
+    final maxLength = _mainBuffer.lines.maxLength;
+    if (_semanticPromptAnchors.length >= maxLength * 2) {
+      _pruneSemanticPromptAnchors();
+      while (_semanticPromptAnchors.length >= maxLength) {
+        _semanticPromptAnchors.removeFirst().dispose();
+      }
     }
     _mainBuffer.currentLine.setSemanticContent(
       _mainBuffer.cursorX,
@@ -3262,6 +3284,7 @@ class Terminal
     final line = anchor.line;
     if (line == null) return false;
     for (var column = 0; column < line.length; column++) {
+      _semanticPromptScanCellsForTesting++;
       if (line.getSemanticContent(column) == CellAttr.semanticPrompt) {
         return true;
       }
