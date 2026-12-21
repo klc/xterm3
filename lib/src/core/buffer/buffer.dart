@@ -1341,16 +1341,9 @@ class Buffer {
       return;
     }
 
-    if (_cursorY >= viewHeight - 1) {
-      // Below the scroll region, at the bottom of the screen.
-      if (isAltBuffer) {
-        scrollUp(1);
-      } else {
-        lines.push(_newScrolledLine());
-      }
-    } else {
-      _cursorY++;
-    }
+    // Above the bottom margin there is a row below; below it the last row is
+    // the limit, and nothing scrolls.
+    if (_cursorY < viewHeight - 1) _cursorY++;
   }
 
   void lineFeed() {

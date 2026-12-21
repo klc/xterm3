@@ -356,4 +356,18 @@ void main() {
       expect(terminal.buffer.lines[0].toString(), '    top');
     }
   });
+
+  test('line feed on the last row below the scroll region scrolls nothing', () {
+    for (final screen in ['', '\x1b[?1049h']) {
+      final terminal = Terminal()..resize(10, 5);
+      terminal.write('${screen}one\r\ntwo\x1b[5;1Hstatus\x1b[1;4r');
+      terminal.write('\x1b[5;1H\n\n');
+
+      final buffer = terminal.buffer;
+      expect(buffer.scrollBack, 0);
+      expect(buffer.cursorY, 4);
+      expect(buffer.lines[0].toString(), 'one');
+      expect(buffer.lines[4].toString(), 'status');
+    }
+  });
 }

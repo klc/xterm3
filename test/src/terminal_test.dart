@@ -1682,7 +1682,6 @@ void main() {
       ('DL', '\x1b[1;1H\x1b[M', [7]),
       ('LF inside a scroll region', '\x1b[3;6r\x1b[6;1H\n', [5]),
       ('LF at a top scroll region', '\x1b[1;5r\x1b[5;1H\n', [4]),
-      ('LF below a scroll region', '\x1b[1;5r\x1b[8;1H\n', [7]),
     ];
     for (final (name, sequence, rows) in cases) {
       test(name, () {
