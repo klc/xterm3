@@ -987,6 +987,75 @@ void main() {
     painter.dispose();
   });
 
+  test('colors set by the application keep glyphs laid out', () async {
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle: const TerminalStyle(fontSize: 20, height: 1),
+      textScaler: TextScaler.noScaling,
+    );
+    final terminal = Terminal()..write('ab\x1b[31mcd\u2502');
+    final line = terminal.buffer.lines[0];
+
+    Future<Uint8List> paint(TerminalPainter painter) async {
+      painter.updateColorOverrides(
+        terminal,
+        terminal.colorRevision,
+        terminal.indexedColorOverrides,
+        terminal.specialColorOverrides,
+        terminal.foregroundColorOverride,
+        terminal.backgroundColorOverride,
+        terminal.cursorColorOverride,
+        terminal.selectionColorOverride,
+        terminal.selectionForegroundColorOverride,
+      );
+      painter.reverseDisplay = terminal.reverseDisplayMode;
+      final image = await _paintLine(painter, line);
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!.buffer.asUint8List();
+    }
+
+    await paint(painter);
+    expect(painter.paragraphCacheLength, 4);
+    expect(painter.proceduralGlyphCacheLength, 1);
+
+    // The cursor color is in no glyph.
+    terminal.write('\x1b]12;#ff0000\x07');
+    await paint(painter);
+    expect(painter.paragraphCacheLength, 4);
+
+    // Only the red glyphs are drawn anew, in the new red, and nothing is when
+    // the old one comes back.
+    terminal.write('\x1b]4;1;#112233\x07');
+    Future<Uint8List> fresh() async {
+      final other = TerminalPainter(
+        theme: TerminalThemes.whiteOnBlack,
+        textStyle: const TerminalStyle(fontSize: 20, height: 1),
+        textScaler: TextScaler.noScaling,
+      );
+      final bytes = await paint(other);
+      other.dispose();
+      return bytes;
+    }
+
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, 6);
+    terminal.write('\x1b]104;1\x07');
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, 6);
+
+    // Reverse video, as a visual bell flashes it.
+    terminal.write('\x1b[?5h');
+    expect(await paint(painter), await fresh());
+    final reversed = painter.paragraphCacheLength;
+    terminal.write('\x1b[?5l');
+    expect(await paint(painter), await fresh());
+    terminal.write('\x1b[?5h');
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, reversed);
+    painter.dispose();
+  });
+
   test('TerminalPainter keeps cursors visible on low-contrast cells', () {
     final painter = TerminalPainter(
       theme: TerminalThemes.whiteOnBlack,

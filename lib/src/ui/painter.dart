@@ -183,9 +183,7 @@ class TerminalPainter {
   }
 
   /// Cache of rasterised procedural glyphs (box-drawing, Powerline, Braille).
-  /// Should be invalidated at the same points as [_paragraphCache]: anything
-  /// that changes the cell size or the resolved fill color changes what a
-  /// given (codepoint, cell size, color) key should rasterise to.
+  /// Invalidated at the same points as [_paragraphCache].
   final ProceduralGlyphCache _proceduralGlyphCache;
 
   /// Reused during cell painting to avoid allocating objects per visible cell.
@@ -308,17 +306,15 @@ class TerminalPainter {
     _clearParagraphCache();
   }
 
-  bool get reverseDisplay => _reverseDisplay;
-  bool _reverseDisplay = false;
-  set reverseDisplay(bool value) {
-    if (value == _reverseDisplay) return;
-    _reverseDisplay = value;
-    _clearParagraphCache();
-  }
+  bool reverseDisplay = false;
 
-  /// Drops everything derived from the current font and colors. The rejected
+  /// Drops everything derived from the current font and theme. The rejected
   /// run set is invalidated together with the paragraph cache: a run rejected
   /// under one font may well ligate under the next.
+  ///
+  /// Reverse video and the colors an application sets do not call for this:
+  /// what is cached is keyed by the color it is drawn in, and an application
+  /// may change those many times a second.
   void _clearParagraphCache() {
     _paragraphCache.clear();
     _glyphAtlas.clear();
@@ -474,7 +470,6 @@ class TerminalPainter {
       final value? => Color(0xff000000 | value),
       null => null,
     };
-    _clearParagraphCache();
   }
 
   /// When the set of font available to the system changes, call this method to
@@ -1942,8 +1937,7 @@ class TerminalPainter {
   Color? resolveCellBackgroundColor(CellData cellData) {
     final colorType = cellData.background & CellColor.typeMask;
 
-    final inverse =
-        (cellData.flags & CellFlags.inverse != 0) != _reverseDisplay;
+    final inverse = (cellData.flags & CellFlags.inverse != 0) != reverseDisplay;
     if (inverse) {
       return _resolveLogicalForegroundColor(cellData);
     }
@@ -1957,8 +1951,7 @@ class TerminalPainter {
     CellData cellData, {
     Color? foregroundOverride,
   }) {
-    final inverse =
-        (cellData.flags & CellFlags.inverse != 0) != _reverseDisplay;
+    final inverse = (cellData.flags & CellFlags.inverse != 0) != reverseDisplay;
     final color = foregroundOverride ??
         switch (inverse) {
           false => _resolveLogicalForegroundColor(cellData),
@@ -2057,8 +2050,7 @@ class TerminalPainter {
   ({Color background, Color foreground}) resolveCursorColors(
     CellData cellData,
   ) {
-    final inverse =
-        (cellData.flags & CellFlags.inverse != 0) != _reverseDisplay;
+    final inverse = (cellData.flags & CellFlags.inverse != 0) != reverseDisplay;
     final cellForeground = switch (inverse) {
       true => resolveBackgroundColor(cellData.background),
       false => _resolveLogicalForegroundColor(cellData),
