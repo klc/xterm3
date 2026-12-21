@@ -3511,6 +3511,23 @@ void main() {
       expect(redraws, 1);
     });
 
+    test('redraws for a finished update when the next one is already open', () {
+      final terminal = Terminal();
+      var redraws = 0;
+      terminal.addListener(() => redraws++);
+
+      terminal.write('\x1b[?2026hone');
+      expect(redraws, 0);
+      terminal.write('\x1b[?2026l\x1b[?2026htwo');
+      expect(redraws, 1);
+      terminal.write('\x1b[?2026l\x1b[?2026h3\x1b[?2026l\x1b[?2026hfour');
+      expect(redraws, 2);
+      terminal.write(' still open');
+      expect(redraws, 2);
+      terminal.write('\x1b[?2026l');
+      expect(redraws, 3);
+    });
+
     test('forces a redraw when an application omits the terminator', () async {
       final terminal = Terminal();
       var redraws = 0;

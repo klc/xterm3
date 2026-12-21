@@ -455,6 +455,9 @@ class Terminal
 
   Timer? _synchronizedUpdateTimer;
 
+  /// Whether the current [write] ended a synchronized update.
+  bool _synchronizedUpdateEnded = false;
+
   final _savedDecModes = <int, bool>{};
 
   String? _title;
@@ -627,12 +630,16 @@ class Terminal
     if (_isDisposed) return;
     assert(!_writing, 'Terminal.write() is not reentrant');
     _writing = true;
+    _synchronizedUpdateEnded = false;
     try {
       _parser.write(data);
     } finally {
       _writing = false;
     }
-    if (_modes._synchronizedUpdateMode) return;
+    // A write that ends one update and begins the next still finished a frame.
+    // Waiting for a write that leaves no update open would show nothing while
+    // an application animates faster than its output is read.
+    if (_modes._synchronizedUpdateMode && !_synchronizedUpdateEnded) return;
     notifyListeners();
   }
 
@@ -2176,6 +2183,9 @@ class Terminal
   @override
   void setSynchronizedUpdateMode(bool enabled) {
     _synchronizedUpdateTimer?.cancel();
+    if (!enabled && _modes._synchronizedUpdateMode) {
+      _synchronizedUpdateEnded = true;
+    }
     _modes._synchronizedUpdateMode = enabled;
     if (!enabled) return;
 
