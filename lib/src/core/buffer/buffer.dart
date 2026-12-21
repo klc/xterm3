@@ -1561,6 +1561,16 @@ class Buffer {
     _savedCursorStyle.hyperlinkId = 0;
   }
 
+  /// Makes [restoreCursor] go home with the default style.
+  void resetSavedCursor() {
+    _savedCursorX = 0;
+    _savedCursorY = 0;
+    _savedPendingWrap = false;
+    _savedOriginMode = false;
+    _savedCursorStyle.reset();
+    _savedCursorStyle.hyperlinkId = 0;
+  }
+
   void resetSavedCharset() {
     _savedCharset.reset();
   }
@@ -1769,13 +1779,8 @@ class Buffer {
     _clearAll();
     _cursorX = 0;
     _cursorY = 0;
-    _savedCursorX = 0;
-    _savedCursorY = 0;
-    _savedPendingWrap = false;
-    _savedOriginMode = false;
-    _savedCursorStyle.reset();
-    _savedCursorStyle.hyperlinkId = 0;
-    _savedCharset.reset();
+    resetSavedCursor();
+    resetSavedCharset();
     resetVerticalMargins();
     resetHorizontalMargins();
   }

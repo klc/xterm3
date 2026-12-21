@@ -1135,6 +1135,7 @@ class Terminal
     _modes.softReset();
     _tabStops.reset();
     _charset.reset();
+    _buffer.resetSavedCursor();
     _buffer.resetSavedCharset();
     for (final buffer in [_mainBuffer, _altBuffer]) {
       buffer.resetVerticalMargins();

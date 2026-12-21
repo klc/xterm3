@@ -228,6 +228,32 @@ void main() {
     expect(terminal.buffer.marginBottom, terminal.viewHeight - 1);
   });
 
+  test('Terminal resets the saved cursor on a DEC soft reset', () {
+    final terminal = Terminal()..resize(20, 5);
+
+    terminal.write('\x1b[3;5H\x1b[31m\x1b7\x1b[4;7H\x1b[!p');
+    expect(terminal.buffer.cursorX, 6);
+    expect(terminal.buffer.cursorY, 3);
+
+    terminal.write('\x1b8');
+    expect(terminal.buffer.cursorX, 0);
+    expect(terminal.buffer.cursorY, 0);
+    expect(terminal.cursor.foreground, 0);
+  });
+
+  test('Terminal keeps a pending wrap through a DEC soft reset', () {
+    final terminal = Terminal()..resize(4, 2);
+
+    terminal.write('abcd\x1b[!pe');
+    expect(terminal.buffer.lines[0].getText(), 'abcd');
+    expect(terminal.buffer.lines[1].getText(), 'e');
+
+    // The saved cursor is reset all the same.
+    terminal.write('\x1b[2;2H\x1b7\x1b[1;1Habcd\x1b[!p\x1b8');
+    expect(terminal.buffer.cursorX, 0);
+    expect(terminal.buffer.cursorY, 0);
+  });
+
   test('Terminal applies the DEC screen alignment test', () {
     final terminal = Terminal(maxLines: 10)..resize(4, 2);
     terminal.write('scrollback\ncontent');
