@@ -21,7 +21,8 @@ jobs:
           # `package:flutter/cupertino.dart` in favour of `material_ui` and
           # `cupertino_ui`, and `--fatal-infos` turns each import into a
           # failure. Pinned to the last stable release that analyses clean
-          # until the package moves to those imports; drop this entry then.
+          # until the tests and the example move to those imports; drop this
+          # entry then.
           - channel: stable
             flutter-version: 3.47.9
 
