@@ -216,6 +216,23 @@ void main() {
     expect(shown.toString(), 'prompt\$ ');
   });
 
+  test('onTerminalInput can be replaced after the first output', () async {
+    final stdout = StreamController<Uint8List>();
+    final stdin = StreamController<List<int>>();
+    final mux = ZModemMux(stdin: stdin.sink, stdout: stdout.stream);
+    final first = StringBuffer();
+    final second = StringBuffer();
+
+    mux.onTerminalInput = first.write;
+    stdout.add(ascii.encode('one'));
+    await pumpEventQueue();
+    mux.onTerminalInput = second.write;
+    stdout.add(ascii.encode('two'));
+    await pumpEventQueue();
+
+    expect([first.toString(), second.toString()], ['one', 'two']);
+  });
+
   test('listIndexOf finds a match at the very end', () {
     expect([1, 2, 3].listIndexOf([2, 3]), 1);
     expect([1, 2, 3].listIndexOf([1, 2, 3]), 0);

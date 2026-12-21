@@ -80,7 +80,7 @@ class ZModemMux {
       )
     ..stream
         .transform(Utf8Decoder(allowMalformed: true))
-        .listen(onTerminalInput);
+        .listen((text) => onTerminalInput?.call(text));
 
   /// Current ZModem session. If null, no session is active.
   ZModemCore? _session;
