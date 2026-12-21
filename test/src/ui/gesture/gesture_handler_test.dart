@@ -818,6 +818,37 @@ void main() {
       expect(isLeftRelease(output[1]), isTrue);
     });
 
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      testWidgets(
+          'swapping the terminal releases a ${kind.name} press in the '
+          'old one only', (tester) async {
+        final outputA = <String>[];
+        final outputB = <String>[];
+        final terminalA = Terminal(onOutput: outputA.add);
+        final terminalB = Terminal(onOutput: outputB.add);
+        Widget view(Terminal terminal) =>
+            MaterialApp(home: TerminalView(terminal));
+        for (final terminal in [terminalA, terminalB]) {
+          terminal.write('\x1b[?1000h\x1b[?1006h');
+        }
+
+        await tester.pumpWidget(view(terminalA));
+        final gesture = await tester.startGesture(
+          viewPoint(tester, const Offset(200, 150)),
+          kind: kind,
+        );
+        await tester.pump(kPressTimeout + const Duration(milliseconds: 50));
+        await tester.pumpWidget(view(terminalB));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(outputA, hasLength(2));
+        expect(isLeftPress(outputA[0]), isTrue);
+        expect(isLeftRelease(outputA[1]), isTrue);
+        expect(outputB, isEmpty);
+      });
+    }
+
     testWidgets('a held mouse drag reports press, drag and one release', (
       tester,
     ) async {
