@@ -45,6 +45,9 @@ final _zmodemSenderInit = '**\x18B0000000'.codeUnits;
 
 final _zmodemReceiverInit = '**\x18B0100000'.codeUnits;
 
+/// Cancels the session on the remote side, which looks for five CANs in a row.
+final _zmodemAbort = Uint8List.fromList(List.filled(8, 0x18));
+
 class ZModemMux {
   /// Data from the underlying data channel.
   final Stream<Uint8List> stdout;
@@ -89,10 +92,14 @@ class ZModemMux {
   /// Offers to send to the remote peer. If null, no offers are being sent.
   Iterator<ZModemOffer>? _fileOffers;
 
+  /// The data bound to [stdin] while sending a file. If null, no file is being
+  /// sent. [stdin] takes nothing else until this is closed.
+  StreamController<Uint8List>? _sendSink;
+
   /// Writes terminal output to the underlying connection. [input] may be
   /// buffered if a ZModem session is active.
   void terminalWrite(String input) {
-    if (_session == null) {
+    if (_session == null && _sendSink == null) {
       stdin.add(utf8.encode(input));
     }
   }
@@ -167,6 +174,7 @@ class ZModemMux {
       // swallowing them.
       _session = null;
       _terminalSink.add(chunk);
+      _abortSending();
       await _reset();
     }
   }
@@ -202,22 +210,45 @@ class ZModemMux {
   }
 
   Future<void> _handleFileAcceptedEvent(ZFileAcceptedEvent event) async {
+    final session = _session!;
     final data = _fileOffers!.current.accept(event.offset);
     var bytesSent = 0;
 
-    await stdin.addStream(
-      data.transform(
-        StreamTransformer<Uint8List, Uint8List>.fromHandlers(
-          handleData: (chunk, sink) {
-            bytesSent += chunk.length;
-            _session!.sendFileData(chunk);
-            sink.add(_session!.dataToSend());
-          },
-        ),
-      ),
+    final sendSink = _sendSink = StreamController<Uint8List>();
+    final subscription = data.listen(
+      (chunk) {
+        bytesSent += chunk.length;
+        session.sendFileData(chunk);
+        sendSink.add(session.dataToSend());
+      },
+      onError: sendSink.addError,
+      onDone: sendSink.close,
     );
+    sendSink
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = subscription.cancel;
 
-    _session!.finishSending(event.offset + bytesSent);
+    try {
+      await stdin.addStream(sendSink.stream);
+    } finally {
+      _sendSink = null;
+    }
+
+    // The session was dropped while the file was being sent. Without this the
+    // remote keeps waiting for the rest.
+    if (_session != session) {
+      stdin.add(_zmodemAbort);
+      return;
+    }
+    session.finishSending(event.offset + bytesSent);
+  }
+
+  /// Stops sending the current file, if any.
+  void _abortSending() {
+    _sendSink
+      ?..onCancel?.call()
+      ..close();
   }
 
   void _handleFileSkippedEvent(ZFileSkippedEvent event) {
