@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:characters/characters.dart';
@@ -2161,6 +2162,28 @@ void main() {
   });
 
   group('Terminal.onUnknownSequence', () {
+    test('reports an unknown OSC whole when writes cut it', () {
+      final reported = <String>[];
+      final terminal = Terminal(onUnknownSequence: reported.add);
+
+      terminal.write('a\x1b]99;hello\x07');
+      terminal.write('a\x1b]99;he');
+      terminal.write('llo\x07b');
+      ['\x1b]', '9', '9;h', '', 'ello', '\x07'].forEach(terminal.write);
+
+      expect(reported, List.filled(3, 'ESC]99;hello^0x7'));
+
+      // Another sequence cuts it off.
+      reported.clear();
+      terminal.write('\x1b]99;hello\x1bQ');
+      terminal.write('\x1b]99;hello\x1b');
+      terminal.write('Q');
+      terminal.write('\x1b]99;${'x' * 9000}\x1b');
+      terminal.write('[31mb');
+      expect(reported, ['ESCQ', 'ESCQ']);
+      expect(terminal.buffer.lines[0].toString(), 'aabb');
+    });
+
     test('fires for an unrecognised ESC dispatch', () {
       final reported = <String>[];
       final terminal = Terminal(onUnknownSequence: reported.add);
@@ -4937,6 +4960,37 @@ void main() {
     terminal.write('\x07safe');
 
     expect(privateOsc, isEmpty);
+    expect(terminal.buffer.lines[0].toString(), 'safe');
+  });
+
+  test('Terminal stores an OSC 52 clipboard far past the OSC limit', () {
+    final stored = <String>[];
+    final terminal = Terminal(onClipboardStore: (_, text) => stored.add(text));
+    final text = 'line of copied text\n' * 10000;
+    final sequence = '\x1b]52;c;${base64.encode(utf8.encode(text))}\x1b\\';
+
+    terminal.write(sequence);
+    for (var i = 0; i < sequence.length; i += 1000) {
+      terminal.write(sequence.substring(i, min(i + 1000, sequence.length)));
+    }
+    terminal.write('safe');
+
+    expect(stored, [text, text]);
+    expect(terminal.buffer.lines[0].toString(), 'safe');
+  });
+
+  test('Terminal bounds oversized OSC 52 payloads', () {
+    final stored = <String>[];
+    final terminal = Terminal(onClipboardStore: (_, text) => stored.add(text));
+
+    terminal.write('\x1b]52;c;');
+    final chunk = 'A' * (1024 * 1024);
+    for (var i = 0; i < 11; i++) {
+      terminal.write(chunk);
+    }
+    terminal.write('\x07safe');
+
+    expect(stored, isEmpty);
     expect(terminal.buffer.lines[0].toString(), 'safe');
   });
 

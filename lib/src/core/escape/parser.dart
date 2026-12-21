@@ -28,6 +28,11 @@ class EscapeParser {
 
   static const _maxOscRawLength = 8192;
 
+  /// The limit for OSC 52, whose payload is a whole clipboard: an editor on a
+  /// remote host copies through it, and at 8 KiB anything past 6 KB of text
+  /// was dropped. As much as an iTerm2 clipboard capture may hold.
+  static const _maxClipboardOscRawLength = 10 * 1024 * 1024;
+
   static const _maxOscParams = 256;
 
   static const _maxDcsRawLength = 8192;
@@ -91,7 +96,7 @@ class EscapeParser {
   String capturedToken() => _queue.recentConsumed(tokenEnd - tokenBegin);
 
   void write(String chunk) {
-    _queue.unrefConsumedBlocks();
+    _unrefConsumedBlocks();
     var data = chunk;
     if (_pendingHighSurrogate case final pendingHighSurrogate?) {
       data = '${String.fromCharCode(pendingHighSurrogate)}$data';
@@ -106,6 +111,13 @@ class EscapeParser {
     }
     _queue.add(data);
     _process();
+    _unrefConsumedBlocks();
+  }
+
+  void _unrefConsumedBlocks() {
+    // [capturedToken] still has to give the start of an OSC that goes on in
+    // the next write. A longer one is a clipboard, or already dropped.
+    if (_collectingOsc && _oscRawLength <= _maxOscRawLength) return;
     _queue.unrefConsumedBlocks();
   }
 
@@ -141,9 +153,9 @@ class EscapeParser {
         continue;
       }
 
-      if (_discardingOsc) {
-        _discardOscInput();
-        if (_discardingOsc) return;
+      if (_collectingOsc) {
+        _collectOscInput();
+        if (_collectingOsc) return;
         continue;
       }
 
@@ -2561,19 +2573,22 @@ class EscapeParser {
     }
   }
 
-  /// Parse a OSC sequence from the queue. Returns true if a sequence was
-  /// found and handled.
   bool _escHandleOSC() {
-    final consumed = _consumeOsc();
-    if (!consumed) {
-      return false;
-    }
+    _collectingOsc = true;
+    _oscSawEscape = false;
+    _oscOverflowed = false;
+    _oscRawLength = 0;
+    _osc.clear();
+    _oscParam.clear();
+    _collectOscInput();
+    return true;
+  }
 
-    if (_oscOverflowed) return true;
-
-    if (_osc.isEmpty) {
-      return true;
-    }
+  /// Handles the OSC whose parameters [_collectOscInput] has put in [_osc].
+  void _handleOsc() {
+    if (_oscOverflowed) return;
+    _osc.add(_oscParam.toString());
+    _oscParam.clear();
 
     // Common OSCs
     if (_osc.length >= 2) {
@@ -2585,29 +2600,29 @@ class EscapeParser {
           final value = _oscTail(1);
           handler.setTitle(value);
           handler.setIconName(value);
-          return true;
+          return;
         case '1':
           handler.setIconName(_oscTail(1));
-          return true;
+          return;
         case '2':
           handler.setTitle(_oscTail(1));
-          return true;
+          return;
         case '7':
           handler.setCurrentDirectory(_oscTail(1));
-          return true;
+          return;
         case '9':
           if (pt == '4' && _handleConEmuProgress()) {
-            return true;
+            return;
           }
           if (pt == '9' && _handleConEmuCurrentDirectory()) {
-            return true;
+            return;
           }
           handler.showNotification('', _oscTail(1));
-          return true;
+          return;
         case '8':
-          if (_osc.length < 3) return true;
+          if (_osc.length < 3) return;
           handler.setHyperlink(pt, _oscTail(2));
-          return true;
+          return;
         case '4':
           for (var i = 1; i + 1 < _osc.length; i += 2) {
             final index = int.tryParse(_osc[i]);
@@ -2619,7 +2634,7 @@ class EscapeParser {
             }
             handler.setIndexedColor(index, value);
           }
-          return true;
+          return;
         case '5':
           for (var i = 1; i + 1 < _osc.length; i += 2) {
             final index = int.tryParse(_osc[i]);
@@ -2631,7 +2646,7 @@ class EscapeParser {
             }
             handler.setSpecialColor(index, value);
           }
-          return true;
+          return;
         case '10':
         case '11':
         case '12':
@@ -2652,25 +2667,25 @@ class EscapeParser {
             }
             handler.setDynamicColor(code, value);
           }
-          return true;
+          return;
         case '21':
           _handleKittyColorProtocol();
-          return true;
+          return;
         case '22':
           handler.setMouseShape(_oscTail(1));
-          return true;
+          return;
         case '52':
-          if (_osc.length < 3) return true;
+          if (_osc.length < 3) return;
           final data = _osc[2];
           if (data == '?') {
             handler.queryClipboard(_osc[1]);
-            return true;
+            return;
           }
           handler.storeClipboard(_osc[1], data);
-          return true;
+          return;
         case '66':
           _handleKittyTextSizingProtocol();
-          return true;
+          return;
       }
     }
 
@@ -2683,7 +2698,7 @@ class EscapeParser {
           if (index != null) indices.add(index);
         }
         handler.resetIndexedColors(indices);
-        return true;
+        return;
       case '105':
         final indices = <int>[];
         for (var i = 1; i < _osc.length; i++) {
@@ -2691,7 +2706,7 @@ class EscapeParser {
           if (index != null) indices.add(index);
         }
         handler.resetSpecialColors(indices);
-        return true;
+        return;
       case '110':
       case '111':
       case '112':
@@ -2703,24 +2718,22 @@ class EscapeParser {
       case '118':
       case '119':
         handler.resetDynamicColor(int.parse(ps) - 100);
-        return true;
+        return;
       case '777':
-        if (_osc.length < 4) return true;
-        if (_osc[1].toLowerCase() != 'notify') return true;
+        if (_osc.length < 4) return;
+        if (_osc[1].toLowerCase() != 'notify') return;
         handler.showNotification(_osc[2], _oscTail(3));
-        return true;
+        return;
       case '1337':
         _handleITerm2Protocol();
-        return true;
+        return;
       case '5522':
         _handleKittyClipboardProtocol();
-        return true;
+        return;
     }
 
     // Private extensions
     handler.unknownOSC(_osc[0], _osc.sublist(1));
-
-    return true;
   }
 
   void _handleKittyClipboardProtocol() {
@@ -3114,135 +3127,95 @@ class EscapeParser {
     return buffer.toString();
   }
 
+  /// The parameter being collected, not yet in [_osc].
+  final _oscParam = StringBuffer();
+
+  bool _collectingOsc = false;
+
+  bool _oscSawEscape = false;
+
   bool _oscOverflowed = false;
 
-  bool _discardingOsc = false;
+  var _oscRawLength = 0;
 
-  bool _discardOscSawEscape = false;
-
-  bool _consumeOsc() {
-    _osc.clear();
-    _oscOverflowed = false;
-    final param = StringBuffer();
-    var rawLength = 0;
-
-    while (true) {
-      if (_queue.isEmpty) {
-        return false;
-      }
-
-      final char = _queue.consume();
-      rawLength++;
-
-      // OSC terminates with BEL
-      if (char == Ascii.BEL) {
-        _osc.add(param.toString());
-        return true;
-      }
-
-      if (char == 0x9C) {
-        _osc.add(param.toString());
-        return true;
-      }
-
-      if (char == 0x18 || char == 0x1a) {
-        _osc.clear();
-        _oscOverflowed = true;
-        return true;
-      }
-
-      if (char >= 0x80 && char <= 0x9f) {
-        _queue.rollback(1);
-        _osc.clear();
-        _oscOverflowed = true;
-        return true;
-      }
-
-      /// OSC terminates with ST
-      if (char == Ascii.ESC) {
-        if (_queue.isEmpty) {
-          return false;
-        }
-
-        if (_queue.consume() == Ascii.backslash) {
-          _osc.add(param.toString());
-          return true;
-        }
-
-        _queue.rollback(2);
-        _osc.clear();
-        _oscOverflowed = true;
-        return true;
-      }
-
-      if (rawLength > _maxOscRawLength) {
-        _osc.clear();
-        _oscOverflowed = true;
-        _discardingOsc = true;
-        _discardOscSawEscape = false;
-        _discardOscInput();
-        return true;
-      }
-
-      // C0 controls other than BEL are ignored inside OSC payloads.
-      if (char < Ascii.space) continue;
-
-      /// Parse next parameter
-      if (char == Ascii.semicolon) {
-        if (_osc.length < _maxOscParams - 1) {
-          _osc.add(param.toString());
-          param.clear();
-          continue;
-        }
-        param.writeCharCode(char);
-        continue;
-      }
-
-      param.writeCharCode(char);
-    }
-  }
-
-  void _discardOscInput() {
+  /// Collects an OSC as it arrives, over as many writes as it takes, and
+  /// handles it at its terminator. Nothing is read twice, so a long payload in
+  /// small chunks costs no more than one written whole.
+  void _collectOscInput() {
     while (_queue.isNotEmpty) {
       final char = _queue.consume();
 
-      if (_discardOscSawEscape) {
-        _discardOscSawEscape = false;
+      if (_oscSawEscape) {
+        _collectingOsc = false;
         if (char == Ascii.backslash) {
-          _discardingOsc = false;
+          _handleOsc();
+          _dropOsc();
           return;
         }
-        _discardingOsc = false;
-        _pendingEscape = true;
-        _queue.rollback(1);
+        // Any other ESC sequence cancels the OSC and starts its own. The ESC
+        // is read again with it if it is still there to be.
+        _dropOsc();
+        _pendingEscape = _oscRawLength > _maxOscRawLength;
+        _queue.rollback(_pendingEscape ? 1 : 2);
         return;
       }
 
-      if (char == Ascii.BEL) {
-        _discardingOsc = false;
-        return;
-      }
-
-      if (char == 0x9C) {
-        _discardingOsc = false;
+      // OSC terminates with BEL or ST
+      if (char == Ascii.BEL || char == 0x9C) {
+        _collectingOsc = false;
+        _handleOsc();
+        _dropOsc();
         return;
       }
 
       if (char == 0x18 || char == 0x1a) {
-        _discardingOsc = false;
+        _collectingOsc = false;
+        _dropOsc();
         return;
       }
 
       if (char >= 0x80 && char <= 0x9f) {
-        _discardingOsc = false;
+        _collectingOsc = false;
+        _dropOsc();
         _queue.rollback(1);
         return;
       }
 
       if (char == Ascii.ESC) {
-        _discardOscSawEscape = true;
+        _oscSawEscape = true;
+        continue;
       }
+
+      _writeOscChar(char);
     }
+  }
+
+  void _writeOscChar(int char) {
+    if (_oscOverflowed) return;
+    if (++_oscRawLength > _maxOscRawLength &&
+        (_oscRawLength > _maxClipboardOscRawLength ||
+            _osc.isEmpty ||
+            _osc[0] != '52')) {
+      _oscOverflowed = true;
+      _dropOsc();
+      return;
+    }
+
+    // C0 controls other than BEL are ignored inside OSC payloads.
+    if (char < Ascii.space) return;
+
+    if (char == Ascii.semicolon && _osc.length < _maxOscParams - 1) {
+      _osc.add(_oscParam.toString());
+      _oscParam.clear();
+      return;
+    }
+
+    _oscParam.writeCharCode(char);
+  }
+
+  void _dropOsc() {
+    _osc.clear();
+    _oscParam.clear();
   }
 
   bool _discardingStringControl = false;
