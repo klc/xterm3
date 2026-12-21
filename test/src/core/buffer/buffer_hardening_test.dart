@@ -408,4 +408,20 @@ void main() {
       }
     }
   });
+
+  test('a copy that cuts a wide character in two leaves no half of it', () {
+    // The side margins cut the first row's wide character on their left, and
+    // the one that scrolls in on their right.
+    final scrolled = Terminal()..resize(8, 2);
+    scrolled.write('ab中cd\r\n12345中\x1b[?69h\x1b[4;6s\x1b[S');
+    expect(scrolled.buffer.lines[0].toString(), 'ab 45');
+    expect(scrolled.buffer.lines[0].getWidth(2), 0);
+    expect(scrolled.buffer.lines[0].getWidth(5), 0);
+
+    // DECCRA of the first half to the last column.
+    final copied = Terminal()..resize(8, 2);
+    copied.write('中\x1b[1;1;1;1;1;2;8;1\$v');
+    expect(copied.buffer.lines[1].getWidth(7), 0);
+    expect(copied.buffer.lines[1].getCodePoint(7), 0);
+  });
 }

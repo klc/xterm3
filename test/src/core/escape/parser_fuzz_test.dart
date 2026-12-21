@@ -81,7 +81,7 @@ const _emoji = [0x1f600, 0x1f680, 0x1f44d]; // astral plane, surrogate pairs
 /// Builds one "logical" escape/text token as a single string. The caller may
 /// choose to deliver it whole or split across several [Terminal.write] calls.
 String _randomToken(Random random) {
-  switch (random.nextInt(11)) {
+  switch (random.nextInt(12)) {
     case 0:
       return _randomPlainText(random);
     case 1:
@@ -102,6 +102,8 @@ String _randomToken(Random random) {
       return '\x1b\x1b'; // ESC ESC
     case 9:
       return String.fromCharCode(random.nextBool() ? 0x18 : 0x1a);
+    case 10:
+      return _randomMarginEdit(random);
     default:
       return _randomCsiInterruptedByCancel(random);
   }
@@ -142,6 +144,27 @@ String _randomCsi(Random random) {
       ? String.fromCharCode(_c0[random.nextInt(_c0.length)])
       : '';
   return '\x1b[$prefix$params$injected$finalByte';
+}
+
+/// Wide characters, side margins that may cut through them, and an operation
+/// that moves cells inside the margins or a rectangle.
+String _randomMarginEdit(Random random) {
+  int n(int max) => random.nextInt(max) + 1;
+  final left = n(12);
+  final setup = '\x1b[?69h\x1b[$left;${left + n(12)}s'
+      '\x1b[${n(6)};${n(24)}H${_randomPlainText(random)}'
+      '\x1b[${n(6)};${n(24)}H';
+  final edit = switch (random.nextInt(8)) {
+    0 => '\x1b[${n(4)}${'LMSTPX@'[random.nextInt(7)]}',
+    1 => '\x1b[${n(3)};${n(9)};${n(6)};${n(24)};1;${n(6)};${n(80)};1\$v',
+    2 => '\x1b[${n(3)};${n(9)};${n(6)};${n(24)}\$${'z{'[random.nextInt(2)]}',
+    3 => '\x1b[65;${n(3)};${n(9)};${n(6)};${n(24)}\$x',
+    4 => "\x1b[${n(4)}'${'}~'[random.nextInt(2)]}",
+    5 => '\x1b${'6789DME'[random.nextInt(7)]}',
+    6 => '\x1b[4h${_randomPlainText(random)}\x1b[4l',
+    _ => _randomPlainText(random),
+  };
+  return setup + edit + (random.nextInt(4) == 0 ? '\x1b[?69l' : '');
 }
 
 String _randomCsiInterruptedByCancel(Random random) {
