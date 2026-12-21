@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:xterm3/src/core/buffer/cell_offset.dart';
 import 'package:xterm3/src/core/buffer/line.dart';
 import 'package:xterm3/src/core/mouse/button.dart';
 import 'package:xterm3/src/core/mouse/button_state.dart';
@@ -89,6 +90,9 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   /// Where the mouse last was, to release its buttons there.
   var _lastMousePosition = Offset.zero;
 
+  /// Where the last mouse report was, in the unit the application gets.
+  CellOffset? _lastReportedMousePosition;
+
   /// The terminal the reported presses went to.
   late Terminal _terminal;
 
@@ -121,6 +125,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       _releaseMouseButtons(pointer, ~0, _lastMousePosition);
     }
     onTapCancel();
+    _lastReportedMousePosition = null;
     _terminal = terminal;
   }
 
@@ -198,7 +203,10 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
         event.localPosition,
         modifiers: _currentModifiers(),
       );
-      if (handled) reportedButtons |= buttonMask;
+      if (handled) {
+        reportedButtons |= buttonMask;
+        _lastReportedMousePosition = _mouseReportPosition(event.localPosition);
+      }
     }
     if (reportedButtons == 0) return;
     _reportedMouseButtons[event.pointer] = reportedButtons;
@@ -267,13 +275,29 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       return;
     }
 
-    renderTerminal.mouseEvent(
+    // "Motion events are reported only if the mouse pointer has moved to a
+    // different character cell."
+    final position = _mouseReportPosition(event.localPosition);
+    if (position == _lastReportedMousePosition) return;
+
+    final handled = renderTerminal.mouseEvent(
       _buttonForButtons(event.buttons),
       TerminalMouseButtonState.down,
       event.localPosition,
       motion: true,
       modifiers: _currentModifiers(),
     );
+    _lastReportedMousePosition = handled ? position : null;
+  }
+
+  /// The screen cell at [position], or the pixel in SGR-Pixels mode.
+  CellOffset _mouseReportPosition(Offset position) {
+    final terminal = widget.terminalView.widget.terminal;
+    if (terminal.mouseReportMode == MouseReportMode.sgrPixels) {
+      return CellOffset(position.dx.floor(), position.dy.floor());
+    }
+    final cell = renderTerminal.getCellOffset(position);
+    return CellOffset(cell.x, cell.y - terminal.buffer.scrollBack);
   }
 
   TerminalMouseButton _buttonForButtons(int buttons) {

@@ -843,6 +843,42 @@ void main() {
       );
     });
 
+    testWidgets('motion is reported once per cell, or pixel', (tester) async {
+      final output = await pumpMouseApp(tester);
+      final view = tester.state<TerminalViewState>(find.byType(TerminalView));
+      final terminal = view.widget.terminal..write('\x1b[?1003h');
+      final cell = view.renderTerminal.cellSize;
+      final corner = view.renderTerminal.localToGlobal(
+        view.renderTerminal.getOffset(const CellOffset(3, 2)),
+      );
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      Future<void> send(PointerEvent event) => tester.sendEventToBinding(event);
+
+      await send(pointer.hover(corner + const Offset(1, 1)));
+      await send(pointer.hover(corner + const Offset(2, 1)));
+      await send(pointer.hover(corner + const Offset(3, 2)));
+      expect(output, ['\x1b[<35;4;3M']);
+      output.clear();
+
+      await send(pointer.hover(corner + Offset(cell.width + 1, 1)));
+      expect(output, ['\x1b[<35;5;3M']);
+      output.clear();
+
+      await send(pointer.down(corner + Offset(cell.width + 2, 1)));
+      await send(pointer.move(corner + Offset(cell.width + 3, 1)));
+      await send(pointer.move(corner + const Offset(1, 1)));
+      await send(pointer.up());
+      expect(output, ['\x1b[<0;5;3M', '\x1b[<32;4;3M', '\x1b[<0;4;3m']);
+      output.clear();
+
+      terminal.write('\x1b[?1016h');
+      await send(pointer.hover(corner + const Offset(2, 1)));
+      await send(pointer.hover(corner + const Offset(3, 1)));
+      await send(pointer.hover(corner + const Offset(3.2, 1)));
+      expect(output, hasLength(2));
+      await tester.pumpAndSettle();
+    });
+
     for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
       testWidgets(
           'swapping the terminal releases a ${kind.name} press in the '
