@@ -899,8 +899,6 @@ class Buffer {
     if (_cursorX == 0 && currentLine.isWrapped) {
       currentLine.isWrapped = false;
       moveCursor(viewWidth - 1, -1);
-    } else if (_cursorX == viewWidth) {
-      moveCursor(-2, 0);
     } else {
       moveCursor(-1, 0);
     }
@@ -1330,6 +1328,7 @@ class Buffer {
   /// changing the column position. If the active position is at the bottom
   /// margin, a scroll up is performed.
   void index() {
+    _cancelPendingWrap();
     if (_cursorY == _marginBottom) {
       // Outside the horizontal margins the cursor stays on the bottom one.
       if (!isInHorizontalMarginOrPendingWrap) return;
@@ -1355,6 +1354,7 @@ class Buffer {
 
   /// https://terminalguide.namepad.de/seq/a_esc_cm/
   void reverseIndex() {
+    _cancelPendingWrap();
     if (_cursorY == _marginTop) {
       if (isInHorizontalMarginOrPendingWrap) scrollDown(1);
     } else {
@@ -1425,16 +1425,16 @@ class Buffer {
     if (count <= 0) return;
 
     final wrapMode = _cursorLeftWrapMode;
-    if (_isPendingWrap) {
-      _cursorX = _rightLimit - 1;
-      count -= 1;
-      if (count == 0) return;
-    }
+    final wasPendingWrap = _isPendingWrap;
+    _cancelPendingWrap();
 
     if (wrapMode == _CursorLeftWrapMode.none) {
       setCursorX(_cursorX - count);
       return;
     }
+
+    // With reverse wrap, leaving the pending wrap is the first step.
+    if (wasPendingWrap && --count == 0) return;
 
     final top = _marginTop;
     final bottom = _marginBottom;
@@ -1498,6 +1498,7 @@ class Buffer {
   }
 
   void moveCursorY(int offset) {
+    _cancelPendingWrap();
     final constrainedToMargins = terminal.originMode || isInVerticalMargin;
     final minimumY = switch (constrainedToMargins) {
       true => _marginTop,

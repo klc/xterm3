@@ -74,12 +74,13 @@ void main() {
         );
         t.write(text);
 
-        // Move the cursor back within its row; CUB first cancels a pending
-        // wrap, so the logical offset is length - back either way.
-        final rowColumn = length % width == 0 ? width : length % width;
+        // Move the cursor back within its row. In a full row it is on the last
+        // character, waiting to wrap, and CUB counts from there.
+        final pendingWrap = length % width == 0;
+        final rowColumn = pendingWrap ? width - 1 : length % width;
         final back = moveBack ? random.nextInt(rowColumn + 1) : 0;
         if (back > 0) t.write('\x1b[${back}D');
-        final offset = length - back;
+        final offset = length - back - (pendingWrap && back > 0 ? 1 : 0);
 
         final steps = <String>[];
         for (var i = 0; i < 1 + random.nextInt(6); i++) {
@@ -368,6 +369,29 @@ void main() {
       expect(buffer.cursorY, 4);
       expect(buffer.lines[0].toString(), 'one');
       expect(buffer.lines[4].toString(), 'status');
+    }
+  });
+
+  test('cursor movement leaves a pending wrap for the last column', () {
+    // Each sequence follows `ABCDE` on a 5-column screen, cursor on row 2.
+    final cases = {
+      '\bX': ['', 'ABCXE', ''],
+      '\x1b[2DX': ['', 'ABXDE', ''],
+      '\x1b[AX': ['    X', 'ABCDE', ''],
+      '\x1b[BX': ['', 'ABCDE', '    X'],
+      '\nX': ['', 'ABCDE', '    X'],
+      '\x1bMX': ['    X', 'ABCDE', ''],
+      // With reverse wrap the first step back is the pending wrap itself.
+      '\x1b[?45h\bX': ['', 'ABCDX', ''],
+    };
+    for (final MapEntry(key: sequence, value: rows) in cases.entries) {
+      final terminal = Terminal()..resize(5, 3);
+      terminal.write('\x1b[2;1HABCDE$sequence');
+      expect(
+        [for (var y = 0; y < 3; y++) terminal.buffer.lines[y].toString()],
+        rows,
+        reason: '${sequence.codeUnits}',
+      );
     }
   });
 }
