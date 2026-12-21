@@ -818,6 +818,31 @@ void main() {
       expect(isLeftRelease(output[1]), isTrue);
     });
 
+    testWidgets('each button of a chord is pressed and released on its own', (
+      tester,
+    ) async {
+      final output = await pumpMouseApp(tester);
+      final position = viewPoint(tester, const Offset(200, 150));
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      const both = kPrimaryButton | kSecondaryButton;
+
+      for (final event in [
+        pointer.down(position),
+        pointer.move(position, buttons: both),
+        pointer.move(position, buttons: kSecondaryButton),
+        pointer.up(),
+      ]) {
+        await tester.sendEventToBinding(event);
+      }
+      await tester.pumpAndSettle();
+
+      // Left is button 0, right is button 2.
+      expect(
+        [for (final report in output) (report[3], report[report.length - 1])],
+        [('0', 'M'), ('2', 'M'), ('0', 'm'), ('2', 'm')],
+      );
+    });
+
     for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
       testWidgets(
           'swapping the terminal releases a ${kind.name} press in the '

@@ -172,10 +172,21 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   void _onPointerDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
     _lastMousePosition = event.localPosition;
+    _reportMouseButtonChange(event);
+  }
 
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    _reportMouseButtonChange(event);
+  }
+
+  /// Reports the buttons that went up or down since the last event.
+  void _reportMouseButtonChange(PointerEvent event) {
     final previousButtons = _pressedMouseButtons[event.pointer] ?? 0;
     final pressedButtons = event.buttons & ~previousButtons;
-    _pressedMouseButtons[event.pointer] = event.buttons;
+    final releasedButtons = previousButtons & ~event.buttons;
+    _updatePressedMouseButtons(event.pointer, event.buttons);
+    _releaseMouseButtons(event.pointer, releasedButtons, event.localPosition);
     if (!_shouldSendTapEvent) return;
 
     var reportedButtons = _reportedMouseButtons[event.pointer] ?? 0;
@@ -191,15 +202,6 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     }
     if (reportedButtons == 0) return;
     _reportedMouseButtons[event.pointer] = reportedButtons;
-  }
-
-  void _onPointerUp(PointerUpEvent event) {
-    if (event.kind != PointerDeviceKind.mouse) return;
-
-    final previousButtons = _pressedMouseButtons[event.pointer] ?? 0;
-    final releasedButtons = previousButtons & ~event.buttons;
-    _updatePressedMouseButtons(event.pointer, event.buttons);
-    _releaseMouseButtons(event.pointer, releasedButtons, event.localPosition);
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -246,6 +248,14 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   void _onPointerMotion(PointerEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
     _lastMousePosition = event.localPosition;
+
+    // A second button going down, or the first of two going up, arrives as a
+    // move: the pointer was down before and still is.
+    if (event is PointerMoveEvent &&
+        event.buttons != _pressedMouseButtons[event.pointer]) {
+      _reportMouseButtonChange(event);
+      return;
+    }
 
     final input = switch (event.buttons) {
       0 => PointerInput.move,
