@@ -179,6 +179,50 @@ void main() {
       variant:
           TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 
+  testWidgets('a font size change keeps a scrolled-up view on its text',
+      (tester) async {
+    Widget app(Terminal t, double fontSize) => MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child:
+                  TerminalView(t, textStyle: TerminalStyle(fontSize: fontSize)),
+            ),
+          ),
+        );
+    String topRow(Terminal t) {
+      final y = _render(tester).getCellOffset(const Offset(1, 1)).y;
+      return t.buffer.lines[y].toString().trim();
+    }
+
+    final t = Terminal(maxLines: 10000);
+    await tester.pumpWidget(app(t, 10));
+    for (var i = 0; i < 500; i++) {
+      // Every other line wraps, and wraps elsewhere at another font size.
+      t.write('line $i\r\n${'x' * 90}\r\n');
+    }
+    await tester.pump();
+    final pos = _pos(tester);
+    pos.jumpTo(_render(tester).lineHeight * 800);
+    await tester.pump();
+    expect(topRow(t), 'line 200');
+
+    for (final fontSize in [14.0, 8.0, 10.0]) {
+      await tester.pumpWidget(app(t, fontSize));
+      await tester.pump();
+      expect(topRow(t), 'line 200', reason: 'font size $fontSize');
+    }
+    expect(pos.pixels, closeTo(_render(tester).lineHeight * 800, 0.01));
+
+    // At the bottom the view stays there.
+    pos.jumpTo(pos.maxScrollExtent);
+    await tester.pumpWidget(app(t, 14));
+    await tester.pump();
+    expect(pos.pixels, pos.maxScrollExtent);
+  });
+
   group('flick at the bottom while streaming', () {
     final platforms = TargetPlatformVariant({
       TargetPlatform.macOS,

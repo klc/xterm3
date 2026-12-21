@@ -247,6 +247,10 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   Object? _layoutLines;
   var _layoutTrimmedLines = 0;
 
+  /// The line height of the last layout, which [_offset] is in units of until
+  /// the next one.
+  var _layoutLineHeight = 0.0;
+
   void _onScroll() {
     _stickToBottom = _scrollOffset >= _appliedMaxScrollExtent;
     markNeedsLayout();
@@ -426,8 +430,19 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void performLayout() {
     size = constraints.biggest;
 
+    // Taken before the resize below: the new line height usually comes with a
+    // new width, and the reflow moves the text to other rows.
+    final top = _anchorTopLine();
     _updateViewportSize();
     _recordTerminalLayoutState();
+    if (top != null) {
+      if (_terminal.buffer.ownsAnchor(top.line)) {
+        _offset.correctBy(
+          (top.line.y + top.fraction) * lineHeight - _scrollOffset,
+        );
+      }
+      top.line.dispose();
+    }
 
     _updateScrollOffset();
 
@@ -441,7 +456,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           when position.activity is BallisticScrollActivity) {
         position.goIdle();
       }
-    } else if (identical(lines, _layoutLines)) {
+    } else if (top == null && identical(lines, _layoutLines)) {
       final trimmed = lines.absoluteStartIndex - _layoutTrimmedLines;
       if (trimmed > 0) {
         _offset.correctBy(-min(trimmed * lineHeight, _scrollOffset));
@@ -449,6 +464,26 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     _layoutLines = lines;
     _layoutTrimmedLines = lines.absoluteStartIndex;
+    _layoutLineHeight = lineHeight;
+  }
+
+  /// The line at the top of a scrolled-up view, and how much of it is scrolled
+  /// out, when the line height has changed since the last layout. Null when it
+  /// has not, or when the view follows the bottom.
+  ({CellAnchor line, double fraction})? _anchorTopLine() {
+    final lines = _terminal.buffer.lines;
+    if (_stickToBottom ||
+        _layoutLineHeight == lineHeight ||
+        !identical(lines, _layoutLines)) {
+      return null;
+    }
+    final trimmed = lines.absoluteStartIndex - _layoutTrimmedLines;
+    final top = max(_scrollOffset / _layoutLineHeight - trimmed, 0.0);
+    final row = min(top.floor(), lines.length - 1);
+    return (
+      line: _terminal.buffer.createAnchor(0, row),
+      fraction: top - row,
+    );
   }
 
   /// Total height of the terminal in pixels. Includes scrollback buffer.
