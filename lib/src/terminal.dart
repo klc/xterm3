@@ -93,6 +93,7 @@ class Terminal
   void Function(String name, String value)? onUserVariableChange;
 
   /// Resolves an iTerm2 session variable for OSC 1337 ReportVariable queries.
+  /// Names derived from the title are reported empty unless this answers them.
   String? Function(String name)? onITerm2VariableQuery;
 
   /// Called when the application sets the iTerm2 badge format.
@@ -462,8 +463,6 @@ class Terminal
   final _savedDecModes = <int, bool>{};
 
   String? _title;
-
-  String? _iconTitle;
 
   final _titleStack = <String?>[];
 
@@ -1091,7 +1090,6 @@ class Terminal
     _assignedColors.clear();
     _resetColorOverrides();
     _title = null;
-    _iconTitle = null;
     _clipboardCapture.reset();
     _titleStack.clear();
     _hyperlinks.clear();
@@ -2513,7 +2511,6 @@ class Terminal
 
   @override
   void setIconName(String name) {
-    _iconTitle = name;
     onIconChange?.call(name);
   }
 
@@ -2583,9 +2580,15 @@ class Terminal
     return switch (name) {
       'columns' => viewWidth.toString(),
       'rows' => viewHeight.toString(),
-      'terminalIconName' => _iconTitle ?? '',
-      'terminalWindowName' => _title ?? '',
-      'autoName' || 'name' || 'presentationName' => _title ?? '',
+      // These hold a title the application set itself, so answering with it
+      // would let printed text type into the program's input. xterm refuses
+      // title reports for the same reason; [onITerm2VariableQuery] may answer.
+      'terminalIconName' ||
+      'terminalWindowName' ||
+      'autoName' ||
+      'name' ||
+      'presentationName' =>
+        '',
       _ => null,
     };
   }

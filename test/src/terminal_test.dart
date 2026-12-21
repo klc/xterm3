@@ -2363,6 +2363,33 @@ void main() {
     ]);
   });
 
+  test('Terminal does not report titles through iTerm2 variables', () {
+    const names = [
+      'terminalIconName',
+      'terminalWindowName',
+      'autoName',
+      'name',
+      'presentationName',
+    ];
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+
+    terminal.write('\x1b]0;; rm -rf ~\x07');
+    for (final name in names) {
+      final encoded = base64.encode(utf8.encode(name));
+      terminal.write('\x1b]1337;ReportVariable=$encoded\x07');
+    }
+    expect(
+      output,
+      List.filled(names.length, '\x1b]1337;ReportVariable=\x1b\\'),
+    );
+
+    output.clear();
+    terminal.onITerm2VariableQuery = (name) => 'host';
+    terminal.write('\x1b]1337;ReportVariable=bmFtZQ==\x07');
+    expect(output, ['\x1b]1337;ReportVariable=aG9zdA==\x1b\\']);
+  });
+
   test('Terminal decodes iTerm2 OSC 1337 badge format', () {
     final formats = <String>[];
     final terminal = Terminal(onITerm2BadgeFormatChange: formats.add);
