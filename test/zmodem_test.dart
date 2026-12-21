@@ -233,6 +233,43 @@ void main() {
     expect([first.toString(), second.toString()], ['one', 'two']);
   });
 
+  test('detects a start sequence split across chunks', () async {
+    const header = '**\x18B00000000000000\r\x8a\x11';
+    for (var split = 1; split < header.length; split++) {
+      final stdout = StreamController<Uint8List>();
+      final stdin = StreamController<List<int>>();
+      final written = <int>[];
+      stdin.stream.listen(written.addAll);
+      final shown = StringBuffer();
+      ZModemMux(stdin: stdin.sink, stdout: stdout.stream).onTerminalInput =
+          shown.write;
+
+      stdout.add(latin1.encode('rz\r${header.substring(0, split)}'));
+      stdout.add(latin1.encode(header.substring(split)));
+      await pumpEventQueue();
+
+      expect(latin1.decode(written), startsWith('**\x18B01'),
+          reason: 'split at $split');
+      expect(shown.toString(), startsWith('rz\r'));
+      expect(shown.toString(), isNot(contains('0000000')));
+    }
+  });
+
+  test('shows a trailing asterisk right away and once', () async {
+    final stdout = StreamController<Uint8List>();
+    final stdin = StreamController<List<int>>();
+    final shown = <String>[];
+    ZModemMux(stdin: stdin.sink, stdout: stdout.stream).onTerminalInput =
+        shown.add;
+
+    for (final text in ['ls *', '*', '\x18B0 *.txt', ' done']) {
+      stdout.add(latin1.encode(text));
+      await pumpEventQueue();
+    }
+
+    expect(shown, ['ls *', '*', '\x18B0 *.txt', ' done']);
+  });
+
   test('listIndexOf finds a match at the very end', () {
     expect([1, 2, 3].listIndexOf([2, 3]), 1);
     expect([1, 2, 3].listIndexOf([1, 2, 3]), 0);

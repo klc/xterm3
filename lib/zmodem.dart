@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:zmodem/zmodem.dart';
@@ -138,14 +139,36 @@ class ZModemMux {
     _terminalSink.add(chunk);
   }
 
+  /// The end of the last chunk, from the first byte a ZModem start sequence
+  /// could begin at. The terminal already has these bytes: holding them back
+  /// would delay a `*` until more output arrives.
+  Uint8List _stdoutTail = Uint8List(0);
+
   /// Detects a ZModem session in [chunk] and starts it if found. Returns true
   /// if a session was started.
   bool _detectZModem(Uint8List chunk) {
+    final shown = _stdoutTail.length;
+    if (shown > 0) {
+      chunk = (BytesBuilder(copy: false)
+            ..add(_stdoutTail)
+            ..add(chunk))
+          .takeBytes();
+    }
     final index = chunk.listIndexOf(_zmodemSenderInit) ??
         chunk.listIndexOf(_zmodemReceiverInit);
 
+    final tail = chunk.indexOf(
+      _zmodemSenderInit.first,
+      max(0, chunk.length - _zmodemSenderInit.length + 1),
+    );
+    _stdoutTail = index != null || tail < 0
+        ? Uint8List(0)
+        : Uint8List.fromList(Uint8List.sublistView(chunk, tail));
+
     if (index != null) {
-      _terminalSink.add(Uint8List.sublistView(chunk, 0, index));
+      if (index > shown) {
+        _terminalSink.add(Uint8List.sublistView(chunk, shown, index));
+      }
 
       _session = ZModemCore(
         onPlainText: (text) {
