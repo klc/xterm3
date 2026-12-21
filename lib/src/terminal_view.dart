@@ -834,7 +834,14 @@ class TerminalViewState extends State<TerminalView> {
     // On mobile platforms there is no guarantee that virtual keyboard will
     // generate hardware key events. So we need first try to send the key
     // as a hardware key event. If it fails, then we send it as a text input.
-    final consumed = terminal.keyInput(key, text: text);
+    // A capital says Shift, which a keyboard protocol reports with the key and
+    // not in the text. "İ" is sent as itself: Shift+i would come back as "I".
+    final lowerCase = text.toLowerCase();
+    final consumed = terminal.keyInput(
+      key,
+      shift: lowerCase != text && lowerCase.toUpperCase() == text,
+      text: text,
+    );
 
     if (!consumed) {
       terminal.textInput(text);

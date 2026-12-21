@@ -2810,6 +2810,39 @@ void main() {
       expect(terminalOutput, ['\x1b[233;;233u', '你好']);
     });
 
+    testWidgets('tells a soft keyboard capital from its small letter', (
+      tester,
+    ) async {
+      final terminalOutput = <String>[];
+      final terminal = Terminal(onOutput: terminalOutput.add);
+
+      await tester.pumpWidget(MaterialApp(
+        home: TerminalView(terminal, autofocus: true),
+      ));
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump(const Duration(seconds: 1));
+
+      Future<void> type(List<String> letters) async {
+        for (final letter in letters) {
+          binding.testTextInput.enterText(letter);
+          await binding.idle();
+        }
+      }
+
+      await type(['a', 'A', 'É', 'İ']);
+      expect(terminalOutput, ['a', 'A', 'É', 'İ']);
+      terminalOutput.clear();
+
+      terminal.write('\x1b[=8u');
+      await type(['a', 'A', 'É', 'İ']);
+      expect(terminalOutput, [
+        '\x1b[97u',
+        '\x1b[97;2u',
+        '\x1b[233;2u',
+        '\x1b[304u',
+      ]);
+    });
+
     testWidgets('falls back to shifted printable symbols', (tester) async {
       final terminalOutput = <String>[];
       final terminal = Terminal(onOutput: terminalOutput.add);
