@@ -315,13 +315,11 @@ class ZModemMux {
   }
 
   void _createReceiveSink() {
+    // A paused stream that is cancelled gets no onResume.
     _receiveSink = StreamController<Uint8List>(
-      onPause: () {
-        // _stdoutSubscription.pause();
-      },
-      onResume: () {
-        // _stdoutSubscription.resume();
-      },
+      onPause: _stdoutSubscription.pause,
+      onResume: _stdoutSubscription.resume,
+      onCancel: _stdoutSubscription.resume,
     );
   }
 
@@ -329,6 +327,8 @@ class ZModemMux {
     _stdoutSubscription.resume();
     final receiveSink = _receiveSink;
     _receiveSink = null;
+    // What is left to read no longer has a say in stdout.
+    receiveSink?.onPause = null;
     await receiveSink?.close();
   }
 

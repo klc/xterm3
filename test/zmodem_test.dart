@@ -171,6 +171,51 @@ void main() {
     });
   });
 
+  test('a paused file consumer pauses stdout', () async {
+    final stdout = StreamController<Uint8List>();
+    final stdin = StreamController<List<int>>();
+    stdin.stream.listen((_) {});
+    final mux = ZModemMux(stdin: stdin.sink, stdout: stdout.stream);
+    final shown = StringBuffer();
+    mux.onTerminalInput = shown.write;
+    var received = 0;
+    late StreamSubscription<Uint8List> consumer;
+    mux.onFileOffer = (offer) {
+      consumer = offer.accept(0).listen((data) => received += data.length);
+    };
+
+    Future<void> feed(String text) async {
+      stdout.add(latin1.encode(text));
+      await pumpEventQueue();
+    }
+
+    await feed('**\x18B00000000000000\r\x8a\x11');
+    await feed('*\x18A\x04\x00\x00\x00\x00\x00\x00');
+    await feed('f\x009 0 0 0 1 9\x00\x18k\x00\x00');
+    await feed('*\x18A\x0a\x00\x00\x00\x00\x00\x00');
+    await feed('data\x18i\x00\x00');
+    expect(received, 4);
+
+    consumer.pause();
+    expect(stdout.isPaused, isTrue);
+    await feed('data\x18i\x00\x00');
+    expect(received, 4);
+
+    consumer.resume();
+    await pumpEventQueue();
+    expect(stdout.isPaused, isFalse);
+    expect(received, 8);
+
+    consumer.pause();
+    await consumer.cancel();
+    expect(stdout.isPaused, isFalse);
+
+    // Cancelling the session also lets go of a paused stdout.
+    mux.cancel();
+    await feed('prompt\$ ');
+    expect(shown.toString(), 'prompt\$ ');
+  });
+
   test('listIndexOf finds a match at the very end', () {
     expect([1, 2, 3].listIndexOf([2, 3]), 1);
     expect([1, 2, 3].listIndexOf([1, 2, 3]), 0);
