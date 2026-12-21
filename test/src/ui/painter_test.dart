@@ -149,6 +149,37 @@ void main() {
       atlas.dispose();
     });
 
+    test('draws text under an overlay as the paragraph path does', () async {
+      final line = (Terminal()..write('abcdef')).buffer.lines[0];
+      const overlay = TextOverlay(foreground: ui.Color(0xFFFF00FF));
+      final overlays = [null, null, overlay, overlay, null, null];
+
+      Future<Uint8List> renderCovered(TerminalPainter painter) async {
+        final recorder = ui.PictureRecorder();
+        painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero, line,
+            overlays: overlays);
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(200, 40);
+        final bytes = await image.toByteData();
+        picture.dispose();
+        image.dispose();
+        return bytes!.buffer.asUint8List();
+      }
+
+      final stock = painterWith(atlas: false);
+      final atlas = painterWith(atlas: true);
+      final expected = await renderCovered(stock);
+      expect(difference(expected, await renderCovered(atlas)),
+          lessThanOrEqualTo(8));
+      // In the overlay's colour from the third cell to the fourth.
+      int greenAt(int column) =>
+          expected[(10 * 200 + column * 20 + 10) * 4 + 1];
+      expect([for (var i = 0; i < 6; i++) greenAt(i) == 0],
+          [false, false, true, true, false, false]);
+      stock.dispose();
+      atlas.dispose();
+    });
+
     test('still draws early glyphs after their pages are merged', () async {
       // Each line brings a new sprite and so a page of its own; past sixteen
       // pages they are merged, and every sprite moves. The test font draws
@@ -1562,6 +1593,29 @@ void main() {
 
     plainPainter.dispose();
     ligaturePainter.dispose();
+  });
+
+  test('ligature runs end where an overlay changes the text color', () {
+    int cachedAfter(TextOverlay overlay) {
+      final painter = TerminalPainter(
+        theme: TerminalThemes.whiteOnBlack,
+        textStyle:
+            const TerminalStyle(fontSize: 20, height: 1, enableLigatures: true),
+        textScaler: TextScaler.noScaling,
+      );
+      final recorder = ui.PictureRecorder();
+      painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero,
+          (Terminal()..write('->')).buffer.lines[0],
+          overlays: [null, overlay]);
+      recorder.endRecording().dispose();
+      final length = painter.paragraphCacheLength;
+      painter.dispose();
+      return length;
+    }
+
+    // One run while the color stays, a paragraph per cell where it changes.
+    expect(cachedAfter(const TextOverlay()), 1);
+    expect(cachedAfter(const TextOverlay(foreground: ui.Color(0xFF00FF00))), 2);
   });
 
   test('ligature runs are kept when the cell height rounds down', () {

@@ -118,6 +118,15 @@ bool _isGraphicsElement(int codePoint) {
   };
 }
 
+/// Something painted over the background of a cell that its text has to stay
+/// readable on: the selection or a search hit.
+class TextOverlay {
+  const TextOverlay({this.foreground});
+
+  /// The color of the text, or null to leave the cell's own.
+  final Color? foreground;
+}
+
 /// Encapsulates the logic for painting various terminal elements.
 class TerminalPainter {
   TerminalPainter({
@@ -645,6 +654,11 @@ class TerminalPainter {
 
   /// Paints the glyphs of [line]; returns whether any of its cells blink.
   ///
+  /// [overlays] holds what covers the text of each column, if anything does.
+  /// The text is drawn once, in the overlay's color: drawn again over the
+  /// cell's own, its antialiased edges would be composited twice, bolder in
+  /// the same color and with a fringe in another.
+  ///
   /// [followingLines] gives the lines painted after this one, which the
   /// glyph atlas looks into to lay out new glyphs many at a time.
   bool paintLineForegrounds(
@@ -656,7 +670,7 @@ class TerminalPainter {
     int? cursorColumn,
     Color? cursorForeground,
     Color? foregroundOverride,
-    bool ensureSelectionContrast = false,
+    List<TextOverlay?>? overlays,
     Iterable<BufferLine> Function()? followingLines,
   }) {
     _followingLines = followingLines;
@@ -680,6 +694,7 @@ class TerminalPainter {
         continue;
       }
 
+      final overlay = _overlayAt(overlays, i);
       final cellOffset = offset.translate(i * cellWidth, 0);
       if (cellData.flags & CellFlags.blink != 0) {
         hasBlinkingText = true;
@@ -698,7 +713,7 @@ class TerminalPainter {
             cursorColumn: cursorColumn,
             cursorForeground: cursorForeground,
             foregroundOverride: foregroundOverride,
-            ensureSelectionContrast: ensureSelectionContrast,
+            overlays: overlays,
           )) {
         if (charWidth == 2) i++;
         continue;
@@ -723,6 +738,7 @@ class TerminalPainter {
           cellData,
           cursorColumn: cursorColumn,
           hasCombiningCharacters: hasCombiningCharacters,
+          overlays: overlays,
         );
         if (runLength > 1 &&
             _paintLigatureRun(
@@ -734,7 +750,7 @@ class TerminalPainter {
               cellData,
               activeHyperlinkId: activeHyperlinkId,
               foregroundOverride: foregroundOverride,
-              ensureSelectionContrast: ensureSelectionContrast,
+              overlay: overlay,
             )) {
           i += runLength - 1;
           continue;
@@ -756,7 +772,7 @@ class TerminalPainter {
           true => cursorForeground,
           false => foregroundOverride,
         },
-        ensureSelectionContrast: ensureSelectionContrast && i != cursorColumn,
+        overlay: i == cursorColumn ? null : overlay,
       );
 
       if (charWidth == 2) {
@@ -768,6 +784,30 @@ class TerminalPainter {
       _wideGlyphAtlas.flush(canvas);
     }
     return hasBlinkingText;
+  }
+
+  @pragma('vm:prefer-inline')
+  static TextOverlay? _overlayAt(List<TextOverlay?>? overlays, int column) {
+    if (overlays == null || column >= overlays.length) return null;
+    return overlays[column];
+  }
+
+  /// The color of the text of a cell under [overlay], if any.
+  Color _resolveTextColor(
+    CellData cellData, {
+    required Color? foregroundOverride,
+    required TextOverlay? overlay,
+  }) {
+    if (overlay == null) {
+      return resolveCellForegroundColor(
+        cellData,
+        foregroundOverride: foregroundOverride,
+      );
+    }
+    return resolveSelectionForegroundColor(
+      cellData,
+      foregroundOverride: overlay.foreground ?? foregroundOverride,
+    );
   }
 
   /// The cell styles that change a glyph's shape rather than its colour: what
@@ -818,7 +858,7 @@ class TerminalPainter {
     required int? cursorColumn,
     required Color? cursorForeground,
     required Color? foregroundOverride,
-    required bool ensureSelectionContrast,
+    required List<TextOverlay?>? overlays,
   }) {
     final key = _atlasKey(
       cellData,
@@ -830,7 +870,7 @@ class TerminalPainter {
       cursorColumn: cursorColumn,
       cursorForeground: cursorForeground,
       foregroundOverride: foregroundOverride,
-      ensureSelectionContrast: ensureSelectionContrast,
+      overlays: overlays,
     );
     if (key == _atlasNo) return false;
     if (key == _atlasSkip) return true;
@@ -856,7 +896,7 @@ class TerminalPainter {
         cursorColumn: cursorColumn,
         cursorForeground: cursorForeground,
         foregroundOverride: foregroundOverride,
-        ensureSelectionContrast: ensureSelectionContrast,
+        overlays: overlays,
       );
       sprite = atlas.sprite(key);
     }
@@ -913,7 +953,7 @@ class TerminalPainter {
     required int? cursorColumn,
     required Color? cursorForeground,
     required Color? foregroundOverride,
-    required bool ensureSelectionContrast,
+    required List<TextOverlay?>? overlays,
   }) {
     final content = cellData.content;
     final charCode = content & CellContent.codepointMask;
@@ -942,16 +982,11 @@ class TerminalPainter {
     final override = atCursor ? cursorForeground : foregroundOverride;
     final isActiveHyperlink =
         cellData.hyperlinkId != 0 && cellData.hyperlinkId == activeHyperlinkId;
-    final color = switch (ensureSelectionContrast && !atCursor) {
-      true => resolveSelectionForegroundColor(
-          cellData,
-          foregroundOverride: override,
-        ),
-      false => resolveCellForegroundColor(
-          cellData,
-          foregroundOverride: override,
-        ),
-    };
+    final color = _resolveTextColor(
+      cellData,
+      foregroundOverride: override,
+      overlay: atCursor ? null : _overlayAt(overlays, column),
+    );
     final decorationColor = switch (cellData.underlineColor) {
       0 => _underlineDecorationColor(cellFlags, color),
       _ => resolveForegroundColor(cellData.underlineColor),
@@ -1043,7 +1078,7 @@ class TerminalPainter {
     required int? cursorColumn,
     required Color? cursorForeground,
     required Color? foregroundOverride,
-    required bool ensureSelectionContrast,
+    required List<TextOverlay?>? overlays,
   }) {
     // New keys by group and kind: group * 4 + kind.
     final lines = <int, List<int>>{};
@@ -1058,7 +1093,7 @@ class TerminalPainter {
 
     consider(key, _atlasBatch(key % 0x110000));
     final cellData = _lookaheadCellData;
-    void gather(BufferLine line, int from, bool atCursorLine) {
+    void gather(BufferLine line, int from, bool isThisLine) {
       for (var i = from; i < line.length && taken < _maxAtlasScan; i++) {
         line.getCellData(i, cellData);
         final kind = _atlasBatch(cellData.content & CellContent.codepointMask);
@@ -1071,10 +1106,10 @@ class TerminalPainter {
           hasCombiningCharacters: line.hasCombiningCharacters,
           blinkVisible: blinkVisible,
           activeHyperlinkId: activeHyperlinkId,
-          cursorColumn: atCursorLine ? cursorColumn : null,
+          cursorColumn: isThisLine ? cursorColumn : null,
           cursorForeground: cursorForeground,
           foregroundOverride: foregroundOverride,
-          ensureSelectionContrast: ensureSelectionContrast,
+          overlays: isThisLine ? overlays : null,
         );
         i += width - 1;
         if (k >= 0) consider(k, kind);
@@ -1083,8 +1118,9 @@ class TerminalPainter {
 
     gather(line, column + 1, true);
     // The lines below are painted next. A key read there is the glyph,
-    // styles and band of some cell whatever the cell, so a cursor there
-    // that this line does not know of costs at most a sprite never used.
+    // styles and band of some cell whatever the cell, so a cursor or overlay
+    // there that this line does not know of costs at most a sprite never
+    // used.
     for (final following in _followingLines?.call() ?? const <BufferLine>[]) {
       if (taken >= _maxAtlasScan) break;
       gather(following, 0, false);
@@ -1216,14 +1252,16 @@ class TerminalPainter {
   /// A run may only cover cells that paint identically under the per-cell path,
   /// because the whole run is drawn with one color in one call. Attributes,
   /// colors and the hyperlink id (carried in the flags) must therefore match
-  /// across the run, and the cursor cell — which the caller repaints in an
-  /// inverted color — always terminates it.
+  /// across the run, the edge of an overlay that recolors the text ends it,
+  /// and the cursor cell — which the caller repaints in an inverted color —
+  /// always terminates it.
   int _ligatureRunLength(
     BufferLine line,
     int start,
     CellData first, {
     required int? cursorColumn,
     required bool hasCombiningCharacters,
+    List<TextOverlay?>? overlays,
   }) {
     if (start == cursorColumn) return 1;
 
@@ -1242,6 +1280,7 @@ class TerminalPainter {
     }
 
     final limit = min(line.length, start + _maxLigatureRunLength);
+    final overlay = _overlayAt(overlays, start);
     final probe = _scratchLookaheadCellData;
     var end = start + 1;
     while (end < limit) {
@@ -1257,6 +1296,14 @@ class TerminalPainter {
         break;
       }
       if (hasCombiningCharacters && line.getCombiningCharacters(end) != null) {
+        break;
+      }
+      final nextOverlay = _overlayAt(overlays, end);
+      if (!identical(nextOverlay, overlay) &&
+          _resolveTextColor(first,
+                  foregroundOverride: null, overlay: nextOverlay) !=
+              _resolveTextColor(first,
+                  foregroundOverride: null, overlay: overlay)) {
         break;
       }
       end++;
@@ -1280,21 +1327,16 @@ class TerminalPainter {
     CellData cellData, {
     int? activeHyperlinkId,
     Color? foregroundOverride,
-    bool ensureSelectionContrast = false,
+    TextOverlay? overlay,
   }) {
     final cellFlags = cellData.flags;
     final isActiveHyperlink =
         cellData.hyperlinkId != 0 && cellData.hyperlinkId == activeHyperlinkId;
-    final color = switch (ensureSelectionContrast) {
-      true => resolveSelectionForegroundColor(
-          cellData,
-          foregroundOverride: foregroundOverride,
-        ),
-      false => resolveCellForegroundColor(
-          cellData,
-          foregroundOverride: foregroundOverride,
-        ),
-    };
+    final color = _resolveTextColor(
+      cellData,
+      foregroundOverride: foregroundOverride,
+      overlay: overlay,
+    );
     final decorationColor = switch (cellData.underlineColor) {
       0 => _underlineDecorationColor(cellFlags, color),
       _ => resolveForegroundColor(cellData.underlineColor),
@@ -1417,7 +1459,7 @@ class TerminalPainter {
     bool blinkVisible = true,
     int? activeHyperlinkId,
     Color? foregroundOverride,
-    bool ensureSelectionContrast = false,
+    TextOverlay? overlay,
   }) {
     final charCode = cellData.content & CellContent.codepointMask;
     if (charCode == 0) return;
@@ -1436,16 +1478,11 @@ class TerminalPainter {
         !_hasVisibleSpaceDecoration(cellFlags)) {
       return;
     }
-    final color = switch (ensureSelectionContrast) {
-      true => resolveSelectionForegroundColor(
-          cellData,
-          foregroundOverride: foregroundOverride,
-        ),
-      false => resolveCellForegroundColor(
-          cellData,
-          foregroundOverride: foregroundOverride,
-        ),
-    };
+    final color = _resolveTextColor(
+      cellData,
+      foregroundOverride: foregroundOverride,
+      overlay: overlay,
+    );
     final charWidth = cellData.content >> CellContent.widthShift;
     final cellSpan = switch (charWidth) {
       2 => 2,
