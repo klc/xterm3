@@ -599,6 +599,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(caretRects(), 2);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalView(Terminal()..write('other'), focusNode: focusNode),
+      ),
+    );
+    await tester.pump();
+    expect(caretRects(), 3);
   });
 
   testWidgets('the connection is opened for the view the widget is in', (

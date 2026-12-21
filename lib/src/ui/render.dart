@@ -76,6 +76,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (attached) _terminal.addListener(_onTerminalChange);
     _resizeTerminalIfNeeded();
     _updateCursorBlinking(force: true);
+    _markEditableRectDirty();
     markNeedsLayout();
   }
 
