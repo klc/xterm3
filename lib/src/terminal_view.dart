@@ -774,11 +774,11 @@ class TerminalViewState extends State<TerminalView> {
 
   void _onTapDown(TapDownDetails details) {
     _focusOnTapUp = false;
-    if (_controller.selection != null) {
-      _controller.clearSelection();
-    } else if (details.kind == PointerDeviceKind.mouse) {
+    final hadSelection = _controller.selection != null;
+    if (hadSelection) _controller.clearSelection();
+    if (details.kind == PointerDeviceKind.mouse) {
       _focusForInput();
-    } else {
+    } else if (!hadSelection) {
       // A touch press may still become a long press or a scroll. Bringing up
       // the keyboard now would resize and scroll the view under the finger
       // before they resolve, so it waits for the tap to complete.

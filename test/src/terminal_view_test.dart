@@ -3279,6 +3279,38 @@ void main() {
       expect(tester.testTextInput.isVisible, isFalse);
     });
 
+    testWidgets('a mouse click that clears a selection focuses the view', (
+      tester,
+    ) async {
+      final terminal = Terminal()..write('some text');
+      final controller = TerminalController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TerminalView(
+            terminal,
+            controller: controller,
+            focusNode: focusNode,
+          ),
+        ),
+      );
+      controller.setSelection(
+        terminal.buffer.createAnchor(0, 0),
+        terminal.buffer.createAnchor(4, 0),
+      );
+
+      await tester.tap(
+        find.byType(TerminalView),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+
+      expect(controller.selection, isNull);
+      expect(focusNode.hasFocus, isTrue);
+    });
+
     testWidgets('a touch tap in a mouse-reporting app opens the keyboard', (
       tester,
     ) async {
