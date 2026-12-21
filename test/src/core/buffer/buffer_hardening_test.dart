@@ -424,4 +424,16 @@ void main() {
     expect(copied.buffer.lines[1].getWidth(7), 0);
     expect(copied.buffer.lines[1].getCodePoint(7), 0);
   });
+
+  test('insert mode pushes text no further than the right margin', () {
+    final terminal = Terminal()..resize(20, 2);
+    terminal.write('0123456789ABCDEFGHIJ\x1b[?69h\x1b[3;10s\x1b[4h');
+    terminal.write('\x1b[1;5HZ');
+    expect(terminal.buffer.lines[0].toString(), '0123Z45678ABCDEFGHIJ');
+    terminal.write('\x1b[1;5H中');
+    expect(terminal.buffer.lines[0].toString(), '0123中Z456ABCDEFGHIJ');
+    // Right of the margin, to the edge of the screen.
+    terminal.write('\x1b[1;15HZ');
+    expect(terminal.buffer.lines[0].toString(), '0123中Z456ABCDZEFGHI');
+  });
 }

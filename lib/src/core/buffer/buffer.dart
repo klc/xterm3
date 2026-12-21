@@ -417,7 +417,7 @@ class Buffer {
 
     final line = currentLine;
     if (terminal.insertMode) {
-      line.insertCells(_cursorX, cellWidth, terminal.cursor);
+      line.insertCells(_cursorX, cellWidth, terminal.cursor, _rightLimit);
     }
     if (!terminal.insertMode) {
       line.clearWideCellAt(_cursorX, terminal.cursor);
