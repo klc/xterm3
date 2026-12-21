@@ -201,9 +201,9 @@ void main() {
         perCharacter.buffer.writeChar(codeUnit);
       }
 
-      // Outside the horizontal margins a wrap does not move down a line.
-      expect(terminal.buffer.lines[0].toString(), '  def  abc');
-      expect(terminal.buffer.lines[1].toString(), '  gh');
+      expect(terminal.buffer.lines[0].toString(), '       abc');
+      expect(terminal.buffer.lines[1].toString(), '  def');
+      expect(terminal.buffer.lines[2].toString(), '  gh');
       for (var row = 0; row < 3; row++) {
         expect(
           terminal.buffer.lines[row].toString(),

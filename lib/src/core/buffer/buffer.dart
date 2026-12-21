@@ -1330,33 +1330,26 @@ class Buffer {
   /// changing the column position. If the active position is at the bottom
   /// margin, a scroll up is performed.
   void index() {
-    if (isInVerticalMargin) {
+    if (_cursorY == _marginBottom) {
+      // Outside the horizontal margins the cursor stays on the bottom one.
       if (!isInHorizontalMarginOrPendingWrap) return;
-      if (_cursorY == _marginBottom) {
-        // scrollUp() already pushes new lines onto the scrollback when the
-        // region starts at the top of the viewport; inserting a line here
-        // instead would leave a partial scroll region unscrolled and shift
-        // every row below the bottom margin down.
-        scrollUp(1);
-      } else {
-        // What moveCursorY(1) comes to here: inside the margins and above the
-        // bottom one, there is no limit to meet.
-        _cursorY++;
-      }
+      // scrollUp() already pushes new lines onto the scrollback when the
+      // region starts at the top of the viewport; inserting a line here
+      // instead would leave a partial scroll region unscrolled and shift
+      // every row below the bottom margin down.
+      scrollUp(1);
       return;
     }
 
-    // the cursor is not in the scrollable region
     if (_cursorY >= viewHeight - 1) {
-      // we are at the bottom
+      // Below the scroll region, at the bottom of the screen.
       if (isAltBuffer) {
         scrollUp(1);
       } else {
         lines.push(_newScrolledLine());
       }
     } else {
-      // there're still lines so we simply move cursor down.
-      moveCursorY(1);
+      _cursorY++;
     }
   }
 
@@ -1369,13 +1362,8 @@ class Buffer {
 
   /// https://terminalguide.namepad.de/seq/a_esc_cm/
   void reverseIndex() {
-    if (isInVerticalMargin) {
-      if (!isInHorizontalMarginOrPendingWrap) return;
-      if (_cursorY == _marginTop) {
-        scrollDown(1);
-      } else {
-        moveCursorY(-1);
-      }
+    if (_cursorY == _marginTop) {
+      if (isInHorizontalMarginOrPendingWrap) scrollDown(1);
     } else {
       moveCursorY(-1);
     }

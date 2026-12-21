@@ -338,4 +338,22 @@ void main() {
 
     expect(t.buffer.cursorY, 2);
   });
+
+  test('line feed outside the horizontal margins still moves the cursor', () {
+    for (final column in [1, 15]) {
+      final terminal = Terminal()..resize(20, 6);
+      terminal.write('\x1b[?69h\x1b[5;10s\x1b[1;5r\x1b[1;${column}H\n');
+      expect(terminal.buffer.cursorY, 1);
+      terminal.write('\x1bM');
+      expect(terminal.buffer.cursorY, 0);
+
+      // On the margins themselves it neither moves nor scrolls the region.
+      terminal.write('\x1b[5;5Hkeep\x1b[5;${column}H\n');
+      expect(terminal.buffer.cursorY, 4);
+      terminal.write('\x1b[1;5Htop\x1b[1;${column}H\x1bM');
+      expect(terminal.buffer.cursorY, 0);
+      expect(terminal.buffer.lines[4].toString(), '    keep');
+      expect(terminal.buffer.lines[0].toString(), '    top');
+    }
+  });
 }
