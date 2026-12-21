@@ -69,7 +69,8 @@ class TerminalActions extends StatelessWidget {
             final text = data?.text;
             if (text != null) {
               terminal.paste(text);
-              controller.clearSelection();
+              // The view, and a controller it owns, may be gone by now.
+              if (context.mounted) controller.clearSelection();
             }
             return null;
           },

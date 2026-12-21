@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +71,33 @@ void main() {
 
       expect(terminal.onClipboardStore, isNotNull);
     });
+  });
+
+  testWidgets('a paste survives the view being removed while it reads', (
+    tester,
+  ) async {
+    final clipboard = Completer<Object?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    final out = <String>[];
+    await pumpView(tester, Terminal(onOutput: out.add));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpWidget(const SizedBox());
+    clipboard.complete({'text': 'ls'});
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(out, ['ls']);
   });
 
   group('readOnly', () {
