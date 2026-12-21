@@ -75,6 +75,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _recordTerminalLayoutState();
     if (attached) _terminal.addListener(_onTerminalChange);
     _resizeTerminalIfNeeded();
+    _updateCursorBlinking(force: true);
     markNeedsLayout();
   }
 
@@ -150,6 +151,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (attached) _focusNode.removeListener(_onFocusChange);
     _focusNode = value;
     if (attached) _focusNode.addListener(_onFocusChange);
+    _updateCursorBlinking(force: true);
     markNeedsPaint();
   }
 

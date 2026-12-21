@@ -223,6 +223,39 @@ void main() {
     expect(pos.pixels, pos.maxScrollExtent);
   });
 
+  testWidgets('the cursor blinks as the terminal of the view asks',
+      (tester) async {
+    final focused = FocusNode();
+    addTearDown(focused.dispose);
+    final steady = Terminal()..write('\x1b[?12l');
+    final blinking = Terminal()..write('\x1b[?12h');
+    Widget app(Terminal t) =>
+        MaterialApp(home: TerminalView(t, focusNode: focused));
+
+    Future<bool> blinks() async {
+      var hidden = false;
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 750));
+        hidden |= !_render(tester).isCursorBlinkVisible;
+      }
+      return hidden;
+    }
+
+    await tester.pumpWidget(app(steady));
+    focused.requestFocus();
+    await tester.pump();
+    expect(await blinks(), isFalse);
+
+    await tester.pumpWidget(app(blinking));
+    expect(await blinks(), isTrue);
+
+    await tester.pumpWidget(app(steady));
+    expect(await blinks(), isFalse);
+
+    // Let the blink timers run out.
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   group('flick at the bottom while streaming', () {
     final platforms = TargetPlatformVariant({
       TargetPlatform.macOS,

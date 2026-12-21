@@ -37,6 +37,36 @@ void main() {
     setup.focusNode.dispose();
   });
 
+  testWidgets('cursor blink follows a new focus node', (tester) async {
+    final setup = _createRenderTerminal();
+    final render = setup.render;
+    setup.terminal.write('\x1b[?12h');
+    render.attach(PipelineOwner());
+
+    final focusNode = FocusNode();
+    await tester.pumpWidget(Focus(
+      focusNode: focusNode,
+      autofocus: true,
+      child: const SizedBox(),
+    ));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    render.focusNode = focusNode;
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(render.isCursorBlinkVisible, isFalse);
+
+    render.focusNode = setup.focusNode;
+    expect(render.isCursorBlinkVisible, isTrue);
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(render.isCursorBlinkVisible, isTrue);
+
+    render.detach();
+    setup.focusNode.dispose();
+    await tester.pumpWidget(const SizedBox());
+    focusNode.dispose();
+  });
+
   test('cursor blink skips repaint while the cursor is hidden', () {
     final offset = _TestViewportOffset();
     final setup = _createRenderTerminal(offset: offset);
