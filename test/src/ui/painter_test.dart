@@ -1439,6 +1439,13 @@ void main() {
     expect(values['hlig'], 0);
   });
 
+  test('TerminalStyle.fromTextStyle takes an empty font fallback list', () {
+    final style =
+        TerminalStyle.fromTextStyle(const TextStyle(fontFamilyFallback: []));
+    expect(style.fontFamily, const TerminalStyle().fontFamily);
+    expect(style.fontFamilyFallback, isEmpty);
+  });
+
   test('TerminalStyle.fromTextStyle carries a ligature request over', () {
     expect(
       TerminalStyle.fromTextStyle(const TextStyle()).enableLigatures,
