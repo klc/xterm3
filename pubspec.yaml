@@ -7,7 +7,7 @@ issue_tracker: https://github.com/klc/xterm3/issues
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
-  flutter: ">=3.19.0"
+  flutter: ">=3.29.0"
 
 dependencies:
   characters: ^1.4.0

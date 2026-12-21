@@ -35,7 +35,7 @@ rewritten renderer, reworked buffer and reflow, new input and search paths —
 that it continues here under its own name. `xterm2` users migrate by changing
 the dependency and the package in imports; the public API is unchanged.
 
-> Requires Flutter >= 3.19.0
+> Requires Flutter >= 3.29.0
 
 ## Built with xterm3
 
