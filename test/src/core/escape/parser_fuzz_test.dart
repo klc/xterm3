@@ -275,11 +275,6 @@ void main() {
   // cells with their attributes, cursors, modes and everything the terminal
   // says back. Unlike the fuzz above, which only checks invariants, this
   // compares against the same input written whole.
-  //
-  // The inputs keep C0 controls out of unfinished sequences on purpose: the
-  // parser runs a control inside a CSI as it reads it, and when the CSI is cut
-  // off by the end of a write it reads the CSI again with the next one, so
-  // such a control runs once per write it spans.
   group('splitting the input does not change the outcome', () {
     final colons = List.generate(32, (i) => i + 1).join(':');
     final inputs = [
@@ -297,6 +292,7 @@ void main() {
       '\x1b(0lqk\x1b(Bx\x1b7\x1b[5;5Hsaved\x1b8back\x1bD\x1bM\x1bE',
       '\x1b[?1049halt\x1b[3;10r\x1b[?6h\x1b[2;2Horigin\x1b[?6l\x1b[r'
           '\x1b[?1049l\x1b[4hins\x1b[4l\x1b[?7l${'w' * 120}\x1b[?7h',
+      'a\x1b[1\n;3\x07\n1mb\x1b(\n\x070q\x1b(\x08B\x9b1\n0Cc\x1b[\r\x07mX',
       '\x9b1;32m8bit\x9bm\x9d0;c1\x07\x1b[?2027l👨‍👩‍👧\x1b[?2027h',
     ];
 

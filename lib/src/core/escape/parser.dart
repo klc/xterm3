@@ -127,6 +127,7 @@ class EscapeParser {
 
       if (_escResume case final escapeHandler?) {
         _escResume = null;
+        _controlsSeen = _controlsRun = 0;
         if (!escapeHandler()) {
           _escResume = escapeHandler;
           return;
@@ -170,11 +171,13 @@ class EscapeParser {
           return;
         }
       } else if (char >= 0x80 && char <= 0x9F) {
+        _controlsSeen = 0;
         final processed = _processC1(char);
         if (!processed) {
           _queue.rollback(tokenEnd - tokenBegin);
           return;
         }
+        _controlsRun = 0;
       } else {
         _processChar(char);
       }
@@ -493,6 +496,18 @@ class EscapeParser {
 
   bool _pendingEscape = false;
 
+  /// C0 controls read so far in the sequence being parsed, and how many of
+  /// them have run. A sequence the input ends in the middle of is read again
+  /// from its start with the next write, but its controls run only once.
+  var _controlsSeen = 0;
+  var _controlsRun = 0;
+
+  void _runControlInSequence(int char) {
+    if (_controlsSeen++ < _controlsRun) return;
+    _controlsRun = _controlsSeen;
+    if (char <= 0x0f) _sbcHandlers[char]?.call();
+  }
+
   int _consumeEscFinalByte() {
     while (_queue.isNotEmpty) {
       final char = _queue.consume();
@@ -508,9 +523,7 @@ class EscapeParser {
         return _escFinalCancelled;
       }
       if (char < Ascii.space) {
-        if (char <= 0x0f) {
-          _sbcHandlers[char]?.call();
-        }
+        _runControlInSequence(char);
         continue;
       }
       if (char == Ascii.DEL) continue;
@@ -555,8 +568,12 @@ class EscapeParser {
 
     _pendingEscape = false;
     final begin = _queue.totalConsumed;
+    _controlsSeen = 0;
     final processed = escapeHandler();
-    if (processed) return true;
+    if (processed) {
+      _controlsRun = 0;
+      return true;
+    }
     // A handler [char] 0x20-0x2F dispatches to waits in [_consumeEscFinalByte]
     // and keeps nothing from what it has consumed (a new one must do the
     // same), so past [_maxEscRawLength] it takes up the next write where this
@@ -921,9 +938,7 @@ class EscapeParser {
       // C0 controls are valid inside CSI sequences. Execute the controls we
       // support and otherwise ignore them without invalidating the sequence.
       if (char < Ascii.space) {
-        if (char <= 0x0f) {
-          _sbcHandlers[char]?.call();
-        }
+        _runControlInSequence(char);
         continue;
       }
 
