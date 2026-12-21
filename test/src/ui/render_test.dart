@@ -473,6 +473,24 @@ void main() {
     setup.focusNode.dispose();
   });
 
+  test('turning auto resize on fits the terminal to the view', () {
+    final setup = _createRenderTerminal();
+    final render = setup.render;
+    final constraints = BoxConstraints.tight(Size(
+      render.cellSize.width * 20,
+      render.cellSize.height * 8,
+    ));
+
+    render.layout(constraints);
+    expect((setup.terminal.viewWidth, setup.terminal.viewHeight), (10, 5));
+
+    render.autoResize = true;
+    render.layout(constraints);
+    expect((setup.terminal.viewWidth, setup.terminal.viewHeight), (20, 8));
+
+    setup.focusNode.dispose();
+  });
+
   test('IME composition text stays on the active row at the right edge', () {
     const padding = EdgeInsets.fromLTRB(7, 11, 13, 17);
     final setup = _createRenderTerminal(padding: padding);

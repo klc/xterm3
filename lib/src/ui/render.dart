@@ -107,6 +107,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   set autoResize(bool value) {
     if (value == _autoResize) return;
     _autoResize = value;
+    // The size was tracked without being applied while this was off; forget it
+    // so that the next layout sees a change.
+    if (value) _viewportSize = null;
     markNeedsLayout();
   }
 
