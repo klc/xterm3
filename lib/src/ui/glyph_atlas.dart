@@ -41,6 +41,11 @@ class GlyphAtlas {
   /// texture.
   static const _maxSprites = 8192;
 
+  /// The most bytes of texture kept sprites take. Room for [_maxSprites] of
+  /// one cell at a device pixel ratio of 2; two-cell sprites at 3 would take
+  /// some 200 MB.
+  static const _maxBytes = 64 << 20;
+
   /// Each flush with new glyphs adds a page of them; past this many pages they
   /// are all merged into one, so that a line takes few atlas calls.
   static const _maxPages = 16;
@@ -298,8 +303,10 @@ class GlyphAtlas {
     _gridColumns = min(_columns, _maxImageExtent ~/ _spriteWidth);
     // No sprite at all for a cell too large for a page, so that nothing
     // divides by zero columns.
-    _capacity =
-        min(_maxSprites, (_maxImageExtent ~/ _spriteHeight) * _gridColumns);
+    _capacity = min(
+      min(_maxSprites, _maxBytes ~/ (_spriteWidth * _spriteHeight * 4)),
+      (_maxImageExtent ~/ _spriteHeight) * _gridColumns,
+    );
   }
 
   void _addPage() {

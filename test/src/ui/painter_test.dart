@@ -447,6 +447,34 @@ void main() {
       atlas.dispose();
     });
 
+    test('bounds the memory of its sprites', () {
+      int capacity(ui.Size cell, double ratio) {
+        final atlas = GlyphAtlas();
+        final paragraph = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 8))
+              ..addText('a'))
+            .build()
+          ..layout(const ui.ParagraphConstraints(width: double.infinity));
+        atlas.add(0, paragraph, cell, ratio);
+        final result = atlas.room + 1;
+        atlas.dispose();
+        return result;
+      }
+
+      // A sprite is twice as wide as its cell and half again as high.
+      int bytes(ui.Size cell, double ratio) =>
+          (cell.width * 2 * ratio * cell.height * 1.5 * ratio * 4).round();
+
+      for (final cell in [const ui.Size(8, 16), const ui.Size(16, 16)]) {
+        for (final ratio in [1.0, 2.0, 3.0]) {
+          expect(capacity(cell, ratio) * bytes(cell, ratio),
+              lessThanOrEqualTo(64 << 20),
+              reason: '$cell at $ratio');
+        }
+      }
+      // Ordinary text at a device pixel ratio of 2 keeps the full count.
+      expect(capacity(const ui.Size(8, 16), 2), 8192);
+    });
+
     test('keeps merged pages within the size limit and starts over when full',
         () {
       ui.Paragraph glyph(String text) {
