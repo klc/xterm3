@@ -468,6 +468,61 @@ void main() {
         expect(viewKey.currentState!.hasInputConnection, isTrue);
       });
 
+      testWidgets('swapping the terminal sends it to the old one', (
+        tester,
+      ) async {
+        final outputA = <String>[];
+        final outputB = <String>[];
+        final terminalA = Terminal(onOutput: outputA.add);
+        final terminalB = Terminal(onOutput: outputB.add);
+        for (final terminal in [terminalA, terminalB]) {
+          terminal.write('line\r\n' * 200);
+        }
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+        var scrolls = 0;
+        Widget view(Terminal terminal) {
+          return MaterialApp(
+            home: StatefulBuilder(
+              // An app that rebuilds as the view scrolls, to show a button.
+              builder: (context, setState) =>
+                  NotificationListener<ScrollNotification>(
+                onNotification: (_) {
+                  setState(() => scrolls++);
+                  return false;
+                },
+                child: TerminalView(
+                  terminal,
+                  autofocus: true,
+                  deleteDetection: deleteDetection,
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(view(terminalA));
+        await tester.pump();
+        compose(tester, prefix, 'rm', collapsed: false);
+        scrollController.jumpTo(0);
+        await tester.pump();
+
+        await tester.pumpWidget(view(terminalB));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(outputA, ['rm']);
+        expect(preview(tester), isNull);
+
+        // The input method's delayed commit of the same text is not repeated.
+        compose(tester, prefix, 'rm', collapsed: true);
+        expect(outputB, isEmpty);
+
+        compose(tester, prefix, 'x', collapsed: true);
+        expect(outputA, ['rm']);
+        expect(outputB, ['x']);
+      });
+
       testWidgets('removing a scrolled-up view sends it', (tester) async {
         final (output, viewKey) = await pumpTerminal(
           tester,

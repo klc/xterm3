@@ -410,6 +410,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    macTest('swapping the terminal sends the syllable to the old one', (
+      tester,
+    ) async {
+      await pumpTerminal(tester);
+
+      await typeJamo('ㅎㅏ');
+      final newOutput = <String>[];
+      terminal = Terminal(
+        onOutput: newOutput.add,
+        platform: TerminalTargetPlatform.macos,
+      );
+      await tester.pumpWidget(view());
+      await tester.pump();
+      expect(output, ['하']);
+
+      await typeEnter();
+      expect(output, ['하']);
+      expect(newOutput, ['\r']);
+    });
+
     macTest('a paste does not overtake the syllable', (tester) async {
       await pumpTerminal(tester);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm3/src/core/buffer/cell_offset.dart';
 import 'package:xterm3/src/core/color_scheme.dart';
@@ -335,6 +336,11 @@ class TerminalViewState extends State<TerminalView> {
   @override
   void didUpdateWidget(TerminalView oldWidget) {
     if (oldWidget.terminal != widget.terminal) {
+      // The text edit still has the callbacks of the old terminal here, so
+      // what was composed for it does not end up in the new one.
+      commitComposing();
+      _composingText = null;
+      _keysSentToTerminal.clear();
       _removeColorQuery(oldWidget.terminal);
       _removeColorSchemeQuery(oldWidget.terminal);
       _removeClipboardHandlers(oldWidget.terminal);
@@ -473,6 +479,8 @@ class TerminalViewState extends State<TerminalView> {
 
   @override
   Widget build(BuildContext context) {
+    final terminal = widget.terminal;
+
     Widget child = Scrollable(
       key: _scrollableKey,
       controller: _scrollController,
@@ -527,10 +535,10 @@ class TerminalViewState extends State<TerminalView> {
         inputType: widget.keyboardType,
         keyboardAppearance: widget.keyboardAppearance,
         deleteDetection: widget.deleteDetection,
-        onInsert: _onInsert,
+        onInsert: (text) => _onInsert(terminal, text),
         onDelete: () {
           _scrollToBottom();
-          widget.terminal.keyInput(TerminalKey.backspace);
+          terminal.keyInput(TerminalKey.backspace);
         },
         onComposing: _onComposing,
         onAction: (action) {
@@ -538,7 +546,7 @@ class TerminalViewState extends State<TerminalView> {
           // Android sends TextInputAction.newline when the user presses the virtual keyboard's enter key.
           if (action == TextInputAction.done ||
               action == TextInputAction.newline) {
-            widget.terminal.keyInput(TerminalKey.enter);
+            terminal.keyInput(TerminalKey.enter);
           }
         },
         onKeyEvent: _handleKeyEvent,
@@ -800,7 +808,7 @@ class TerminalViewState extends State<TerminalView> {
     return _customTextEditKey.currentState?.hasInputConnection == true;
   }
 
-  void _onInsert(String text) {
+  void _onInsert(Terminal terminal, String text) {
     if (isKittyModifierKeyCharacter(text)) {
       return;
     }
@@ -810,9 +818,9 @@ class TerminalViewState extends State<TerminalView> {
       // a clipboard commitText) arrives here too, so text that is not safe to
       // type gets the bracketing and sanitizing of a paste.
       if (Terminal.isPasteSafe(text)) {
-        widget.terminal.textInput(text);
+        terminal.textInput(text);
       } else {
-        widget.terminal.paste(text);
+        terminal.paste(text);
       }
       _scrollToBottom();
       return;
@@ -822,10 +830,10 @@ class TerminalViewState extends State<TerminalView> {
     // On mobile platforms there is no guarantee that virtual keyboard will
     // generate hardware key events. So we need first try to send the key
     // as a hardware key event. If it fails, then we send it as a text input.
-    final consumed = widget.terminal.keyInput(key, text: text);
+    final consumed = terminal.keyInput(key, text: text);
 
     if (!consumed) {
-      widget.terminal.textInput(text);
+      terminal.textInput(text);
     }
 
     _scrollToBottom();
@@ -1044,6 +1052,14 @@ class TerminalViewState extends State<TerminalView> {
   }
 
   void _scrollToBottom() {
+    // An open composition is sent when the view is swapped to another terminal
+    // or removed, while the framework builds and scroll listeners may not run.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      return;
+    }
+
     final position = _scrollableKey.currentState?.position;
     if (position != null) {
       position.jumpTo(position.maxScrollExtent);

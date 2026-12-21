@@ -785,7 +785,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _sent = '';
     _held = '';
     _resetPending = false;
-    _connection?.setEditingState(_initEditingState);
+    if (hasInputConnection) _connection!.setEditingState(_initEditingState);
   }
 
   @override
