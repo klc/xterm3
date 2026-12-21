@@ -4143,6 +4143,18 @@ void main() {
     }
   });
 
+  test('Terminal keeps character protection through SGR 0', () {
+    final terminal = Terminal()..resize(5, 1);
+
+    terminal.write('\x1b[1"q\x1b[1mA\x1b[0mB\x1b[mC\x1b[0"qD\r\x1b[?K');
+    expect(terminal.buffer.lines[0].getText(), 'ABC');
+
+    for (final reset in ['\x1b[!p', '\x1bc']) {
+      terminal.write('\x1b[1"q$reset');
+      expect(terminal.cursor.attrs, 0);
+    }
+  });
+
   test('Terminal preserves protected cells during selective rectangle erase',
       () {
     final terminal = Terminal()..resize(5, 2);

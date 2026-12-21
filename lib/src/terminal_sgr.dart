@@ -21,7 +21,10 @@ mixin _SgrHandlers {
   int _namedColor(int color);
 
   void resetCursorStyle() {
+    // DECSCA protection is not a rendition: SGR 0 leaves it on.
+    final isProtected = _cursorStyle.isProtected;
     _cursorStyle.reset();
+    if (isProtected) _cursorStyle.setProtected();
     _resetAssignedTextColors();
   }
 
