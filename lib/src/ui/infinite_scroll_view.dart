@@ -8,7 +8,7 @@ typedef ScrollCallback = void Function(double offset);
 
 /// A [Scrollable] that can be scrolled infinitely in both directions. When
 /// scroll happens, the [onScroll] callback is called with the new offset.
-class InfiniteScrollView extends StatelessWidget {
+class InfiniteScrollView extends StatefulWidget {
   const InfiniteScrollView({
     super.key,
     required this.onScroll,
@@ -20,13 +20,30 @@ class InfiniteScrollView extends StatelessWidget {
   final Widget child;
 
   @override
+  State<InfiniteScrollView> createState() => _InfiniteScrollViewState();
+}
+
+class _InfiniteScrollViewState extends State<InfiniteScrollView> {
+  /// Keeps the offset out of [PageStorage]. It means nothing to a later view,
+  /// and under a [PageStorageKey] it shares its slot with the scrollable of
+  /// the terminal inside: each would start at the other's offset.
+  final _controller = ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scrollable(
+      controller: _controller,
       viewportBuilder: (context, position) {
         return _InfiniteScrollView(
           position: position,
-          onScroll: onScroll,
-          child: child,
+          onScroll: widget.onScroll,
+          child: widget.child,
         );
       },
     );

@@ -64,7 +64,19 @@ class _TerminalScrollGestureHandlerState
 
   /// The variable that tracks the line offset in last scroll event. Used to
   /// determine how many the scroll events should be sent to the terminal.
+  /// Counted from [scrollOrigin] in lines of [lastLineHeight].
   var lastLineOffset = 0;
+
+  var lastLineHeight = 0.0;
+
+  /// The offset in the last scroll event.
+  var lastScrollOffset = 0.0;
+
+  /// The offset lines are counted from. The offset keeps growing for as long
+  /// as the scroll view lives, so a new line height or a new application
+  /// starts counting where it stands: counted from zero, everything scrolled
+  /// before would be sent again.
+  var scrollOrigin = 0.0;
 
   var horizontalScrollRemainder = 0.0;
 
@@ -91,7 +103,9 @@ class _TerminalScrollGestureHandlerState
       oldWidget.terminal.removeListener(_onTerminalUpdated);
       widget.terminal.addListener(_onTerminalUpdated);
       handlesApplicationScroll = _shouldHandleApplicationScroll();
-      lastLineOffset = 0;
+      // The scroll view is keyed by the terminal and starts over with it.
+      lastScrollOffset = 0;
+      _restartLineCount();
       horizontalScrollRemainder = 0;
     }
     super.didUpdateWidget(oldWidget);
@@ -102,9 +116,14 @@ class _TerminalScrollGestureHandlerState
     if (handlesApplicationScroll == shouldHandleApplicationScroll) return;
 
     handlesApplicationScroll = shouldHandleApplicationScroll;
-    lastLineOffset = 0;
+    _restartLineCount();
     horizontalScrollRemainder = 0;
     setState(() {});
+  }
+
+  void _restartLineCount() {
+    scrollOrigin = lastScrollOffset;
+    lastLineOffset = 0;
   }
 
   bool _shouldHandleApplicationScroll() {
@@ -213,7 +232,14 @@ class _TerminalScrollGestureHandlerState
   }
 
   void _onScroll(double offset) {
-    final currentLineOffset = offset ~/ widget.getLineHeight();
+    final lineHeight = widget.getLineHeight();
+    if (lineHeight != lastLineHeight) {
+      _restartLineCount();
+      lastLineHeight = lineHeight;
+    }
+    lastScrollOffset = offset;
+
+    final currentLineOffset = (offset - scrollOrigin) ~/ lineHeight;
 
     final delta = currentLineOffset - lastLineOffset;
 
@@ -253,6 +279,10 @@ class _TerminalScrollGestureHandlerState
   @override
   Widget build(BuildContext context) {
     if (!handlesApplicationScroll) {
+      // Leaves the tree here, so the next scroll view starts at zero. A mode
+      // that is off only between two frames keeps the view and its offset.
+      lastScrollOffset = 0;
+      _restartLineCount();
       return widget.child;
     }
 
