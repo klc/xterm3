@@ -1504,7 +1504,7 @@ class Terminal
 
   @override
   void setMargins(int top, [int? bottom]) {
-    final effectiveBottom = bottom ?? viewHeight - 1;
+    final effectiveBottom = min(bottom ?? viewHeight - 1, viewHeight - 1);
     if (top >= effectiveBottom) return;
     _buffer.setVerticalMargins(top, effectiveBottom);
     _buffer.setCursor(0, 0);
@@ -1514,7 +1514,7 @@ class Terminal
   void setLeftRightMargins(int left, [int? right]) {
     if (!_modes._leftRightMarginMode) return;
 
-    final effectiveRight = right ?? viewWidth - 1;
+    final effectiveRight = min(right ?? viewWidth - 1, viewWidth - 1);
     if (left >= effectiveRight) return;
 
     _buffer.setHorizontalMargins(left, effectiveRight);

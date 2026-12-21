@@ -572,6 +572,26 @@ void main() {
     );
   });
 
+  test('Terminal ignores margins that start outside the screen', () {
+    final terminal = Terminal()..resize(20, 10);
+
+    terminal.write('\x1b[2;5r\x1b[?69h\x1b[3;8s\x1b[4;5H');
+    terminal.write('\x1b[40;50r\x1b[10;99r\x1b[40;50s\x1b[20;99s');
+
+    expect(terminal.buffer.marginTop, 1);
+    expect(terminal.buffer.marginBottom, 4);
+    expect(terminal.buffer.marginLeft, 2);
+    expect(terminal.buffer.marginRight, 7);
+    expect(terminal.buffer.cursorX, 4);
+    expect(terminal.buffer.cursorY, 3);
+
+    terminal.write('\x1b[3;99r\x1b[4;99s');
+    expect(terminal.buffer.marginTop, 2);
+    expect(terminal.buffer.marginBottom, 9);
+    expect(terminal.buffer.marginLeft, 3);
+    expect(terminal.buffer.marginRight, 19);
+  });
+
   test('Terminal ignores DECCOLM until mode 3 is enabled', () {
     final terminal = Terminal(maxLines: 10)..resize(4, 2);
     terminal.write('abc');
