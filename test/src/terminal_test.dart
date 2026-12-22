@@ -3934,8 +3934,8 @@ void main() {
       '\x1b[?6c',
       '\x1b[?6c',
       '\x1b[?6c',
-      '\x1b[>0;60600;1c',
-      '\x1b[>0;60600;1c',
+      '\x1b[>0;60700;1c',
+      '\x1b[>0;60700;1c',
     ]);
   });
 
@@ -3996,7 +3996,7 @@ void main() {
     terminal.write('\x1b[>0q');
 
     expect(output, [
-      '\x1bP>|xterm3 6.6.0\x1b\\',
+      '\x1bP>|xterm3 6.7.0\x1b\\',
       '\x1bP>|lumide-term 1.0\x1b\\',
     ]);
   });

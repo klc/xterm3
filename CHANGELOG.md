@@ -1,4 +1,4 @@
-## [Unreleased]
+## [6.7.0] - 2026-12-22
 
 A review of the whole package. Requires Flutter 3.29: the package claimed
 3.19, but its dependencies never resolved below that.
