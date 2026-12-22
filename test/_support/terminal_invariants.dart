@@ -6,8 +6,7 @@ import 'package:xterm3/xterm.dart';
 /// Checks a set of structural invariants that must hold for [terminal] no
 /// matter what byte soup it has been fed.
 ///
-/// [random] is used to pick which line/column to sample (checking every cell
-/// of every line on every call would be far too slow for a fuzz-style loop).
+/// [random] is used to pick the cell whose hyperlink is looked up.
 /// [context] is included in failure messages so a violation can be traced
 /// back to the exact input that produced it.
 void checkTerminalInvariants(
@@ -40,45 +39,25 @@ void checkTerminalInvariants(
 
   if (lineCount == 0) return;
 
-  // Sample a single line and validate every cell's width, plus the
-  // wide-char/placeholder pairing convention used by BufferLine: a width-2
-  // cell at index `i` must be followed by a placeholder cell at `i + 1` with
-  // width 0 and code point 0 (see Buffer.writeChar, which does
-  // `line.setCell(_cursorX, codePoint, 2, ...)` followed by
-  // `line.setCell(_cursorX + 1, 0, 0, ...)`).
-  final lineIndex = random.nextInt(lineCount);
-  final line = buffer.lines[lineIndex];
-
-  for (var col = 0; col < line.length; col++) {
-    final width = line.getWidth(col);
-    expect(
-      width,
-      anyOf(0, 1, 2),
-      reason: 'cell width outside {0, 1, 2} at line $lineIndex col $col '
-          '($context)',
-    );
-
-    if (width == 2) {
-      expect(
-        col + 1 < line.length,
-        isTrue,
-        reason: 'wide cell at line $lineIndex col $col has no room for its '
-            'placeholder cell ($context)',
-      );
-      if (col + 1 < line.length) {
-        expect(
-          line.getWidth(col + 1),
-          0,
-          reason: 'cell following wide char at line $lineIndex col $col is '
-              'not a width-0 placeholder ($context)',
-        );
-        expect(
-          line.getCodePoint(col + 1),
-          0,
-          reason: 'placeholder cell after wide char at line $lineIndex '
-              'col $col has a non-zero code point ($context)',
-        );
+  // Validate every cell's width, plus the wide-char/placeholder pairing
+  // convention used by BufferLine: a width-2 cell at index `i` must be
+  // followed by a placeholder cell at `i + 1` with width 0 and code point 0
+  // (see Buffer.writeChar, which does `line.setCell(_cursorX, codePoint, 2,
+  // ...)` followed by `line.setCell(_cursorX + 1, 0, 0, ...)`). Compared by
+  // hand: an `expect` per cell is far too slow.
+  for (var row = 0; row < lineCount; row++) {
+    final line = buffer.lines[row];
+    for (var col = 0; col < line.length; col++) {
+      final width = line.getWidth(col);
+      if (width < 2) continue;
+      if (width == 2 &&
+          col + 1 < line.length &&
+          line.getWidth(col + 1) == 0 &&
+          line.getCodePoint(col + 1) == 0) {
+        continue;
       }
+      fail('broken wide cell (width $width) at line $row of $lineCount, col '
+          '$col of ${line.length} ($context)');
     }
   }
 

@@ -1,3 +1,101 @@
+## [6.7.0] - 2026-12-22
+
+A review of the whole package. Requires Flutter 3.29: the package claimed
+3.19, but its dependencies never resolved below that.
+
+### Fixed
+
+* OSC 52 stores clipboards of up to 10 MiB. Text copied by an editor or tmux
+  on a remote host was silently dropped from about 6 KB on.
+* A control inside a CSI or ESC sequence that arrives in several writes runs
+  once, not once per write: one BEL could ring dozens of times and an LF move
+  several rows.
+* Cursor movement leaves a pending wrap for the last column, as in xterm:
+  `ABCDE\bX` on five columns gives `ABCXE`, and LF, CUU and CUD no longer
+  send the next character to the row after.
+* A line feed on the last row below a scroll region no longer scrolls the
+  screen; it moved a status line drawn there off its row.
+* With left and right margins (DECLRMM), LF and RI move a cursor outside
+  them, CHA and HPA can leave them, insert mode stops at the right one,
+  scrolling keeps the background of the first column, and neither scrolling
+  nor DECCRA leaves half a wide character behind. DECLRMM off and DECSTR
+  reset the margins of both screens.
+* The alternate screen has no scrollback after a resize that happened on the
+  main one (mode 47), and margins that start outside the screen are ignored.
+* Semantic prompts (OSC 133/633) are recorded in linear time; a stream of them
+  could block the isolate for a minute.
+* A view keeps redrawing while an application sends synchronized updates (mode
+  2026) back to back.
+* XTSAVE/XTRESTORE keep the mouse mode and encoding, and resetting an encoding
+  that is not active does nothing.
+* TAB no longer paints the cell it starts from, SGR 0 keeps DECSCA protection,
+  `CSI ? 40 h` no longer clears the screen, and RIS resets DECSACE and the
+  title modes.
+* A listener may dispose its `Terminal`.
+* ZModem: the new `ZModemMux.cancel()`, and Ctrl+C, leave a session that no
+  program is behind; it used to swallow every key. A dropped session ends the
+  file being sent, a paused consumer pauses stdout instead of buffering the
+  file, a start sequence split across two chunks is detected, and
+  `onTerminalInput` can be set or replaced at any time.
+* Scrolling in an application no longer sends old scrolling again after a font
+  size change, when one application replaces another, or under a
+  `PageStorageKey`.
+* Glyphs whose cell rounds down to a device pixel are no longer cut, and
+  `useGlyphAtlas` works at those font sizes (Menlo 12 at 2x used no atlas).
+* A view that reaches the bottom because it grew follows output again, a font
+  size change keeps a scrolled-up view on its text, and turning `autoResize`
+  on fits the terminal at once.
+* Selected text and search hits are drawn once, without bolder edges or a
+  fringe of the old color, and search hit text is checked for contrast against
+  the hit's background.
+* The cursor blinks as it should right after a view gets another terminal or
+  focus node, and `TerminalStyle.fromTextStyle` accepts an empty
+  `fontFamilyFallback`.
+* IME: a composition open when the connection ends is sent instead of lost or
+  left blocking the keyboard, and one open when the view gets another terminal
+  goes to the terminal it was typed for. The connection follows a changed
+  `focusNode` or `deleteDetection`, opens for the window the view is in, and
+  is told where the caret is as soon as it opens.
+* Keys: the release of a key a shortcut handled is no longer sent, and neither
+  a release nor a lone modifier scrolls the view to the bottom. Under the
+  kitty protocol F3 is `CSI 13 ~`, Super is reported on arrows and other
+  functional keys, macOS Option+arrow is Alt+arrow, the shifted key is
+  reported only with Shift, and a capital from a soft keyboard carries Shift.
+* Mouse: a click that clears a selection focuses the view, every button of a
+  chord is reported, motion is reported once per cell, a held button is
+  released in the terminal it was pressed in, and a double tap is recognised
+  after a tap that became a drag.
+* A `readOnly` view with `hardwareKeyboardOnly` takes focus, so copying and
+  scrolling by keyboard work, `Terminal.charInput` with Alt keeps the case of
+  the letter, and removing a view while a paste reads the clipboard no longer
+  throws.
+* The library no longer imports Material or Cupertino, which Flutter 3.50
+  deprecates.
+
+### Performance
+
+* Painting no longer walks the lines of a selection that are off screen, and
+  color changes by an application (OSC 4/10/11/12, reverse video) keep the
+  glyph caches.
+* A glyph atlas keeps at most 64 MB of sprites; a full one of CJK glyphs took
+  196 MB at a device pixel ratio of 3.
+
+### Changed behaviour
+
+* DECRQCRA (screen checksum) is ignored unless `Terminal` is created with
+  `allowChecksumReport: true`: asked for one cell at a time, it let any text
+  that reached the terminal read the screen back into the program's input.
+* iTerm2 `ReportVariable` reports title-derived names empty unless
+  `onITerm2VariableQuery` answers them.
+* DECSTR resets the saved cursor and, as in xterm, leaves tab stops, mouse,
+  focus and paste reporting, reverse video and the key modes to RIS.
+* An IME composition still open when the view loses focus is sent to the
+  program instead of dropped.
+* A key whose press `onKeyEvent` or a shortcut handled has its release kept
+  from the program as well.
+* `BufferRange` has a new method, `segmentsBetween`. Classes that extend it
+  inherit it; ones that implement it have to add it.
+
 ## [6.6.0] - 2026-11-25
 
 The stable release of the two pre-releases below, with no code changes since

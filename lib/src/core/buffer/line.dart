@@ -931,10 +931,9 @@ class BufferLine with IndexedItem {
     if (requiredLength > _length) {
       resize(requiredLength);
     }
-    final dstEnd = dstCol + len;
-    final srcEnd = srcCol + len;
-    final leftBoundarySplitsWideCell = dstCol > 0 && srcCol > 0;
-    final rightBoundarySplitsWideCell = dstEnd < _length && srcEnd > 0;
+    if (len == 0) return;
+    // The copy covers the second half of a wide character left of it.
+    if (dstCol > 0 && getWidth(dstCol - 1) == 2) _dropWideLead(dstCol - 1);
     Map<int, String>? copiedCombiningCharacters;
     Map<int, int>? copiedUnderlineColors;
     if (src._combiningCharacters case final combiningCharacters?) {
@@ -989,12 +988,16 @@ class BufferLine with IndexedItem {
       _mutableUnderlineColors.addAll(copied);
     }
 
-    if (leftBoundarySplitsWideCell && getWidth(dstCol) == 0) {
-      resetCell(dstCol);
-    }
-    if (rightBoundarySplitsWideCell && getWidth(dstEnd - 1) == 2) {
-      resetCell(dstEnd - 1);
-    }
+    // The copy ends between the halves of a wide character.
+    final last = dstCol + len - 1;
+    if (getWidth(last) == 2) _dropWideLead(last);
+  }
+
+  /// Empties the first half of a wide character that has lost its second. The
+  /// cell keeps its style, as the second half does when it loses its first.
+  void _dropWideLead(int index) {
+    setContent(index, 0);
+    _combiningCharacters?.remove(index);
   }
 
   /// Cells to allocate storage for, for a line of [length] cells.

@@ -85,6 +85,19 @@ void main() {
       expect(output, ['\x1bOq', '\x1bOk', '\x1bOM', '\x1bOX', '\x1bOl']);
     });
 
+    test('charInput sends Alt plus a letter in the case it was given', () {
+      final output = <String>[];
+      final terminal = Terminal(
+        onOutput: output.add,
+        platform: TerminalTargetPlatform.linux,
+      );
+
+      expect(terminal.charInput(0x62, alt: true), isTrue);
+      terminal.keyInput(TerminalKey.keyB, alt: true, text: 'b');
+
+      expect(output, ['\x1bb', '\x1bb']);
+    });
+
     test('honors ANSI keyboard action mode', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
@@ -462,6 +475,17 @@ void main() {
       expect(output, ['\x1b[97:65;2u']);
     });
 
+    test('reports a Kitty shifted key only with Shift', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.write('\x1b[=12u');
+      terminal.keyInput(TerminalKey.keyA, capsLock: true, text: 'A');
+      terminal.keyInput(TerminalKey.keyA, shift: true, text: 'A');
+
+      expect(output, ['\x1b[97;65u', '\x1b[97:65;2u']);
+    });
+
     test('uses Kitty functional and numpad key codes', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
@@ -473,6 +497,55 @@ void main() {
       terminal.keyInput(TerminalKey.numpadEnter, shift: true);
 
       expect(output, ['\x1b[57376u', '\x1b[57399;3u', '\x1b[57414;2u']);
+    });
+
+    test('encodes F3 so that it is not a cursor position report in Kitty mode',
+        () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.keyInput(TerminalKey.f3, shift: true);
+      expect(output, ['\x1b[1;2R']);
+      output.clear();
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.f3);
+      terminal.keyInput(TerminalKey.f3, shift: true);
+      terminal.keyInput(TerminalKey.f3, type: TerminalKeyEventType.release);
+      terminal.write('\x1b[=3u');
+      terminal.keyInput(TerminalKey.f3, type: TerminalKeyEventType.release);
+
+      expect(output, ['\x1b[13~', '\x1b[13;2~', '\x1b[13;1:3~']);
+    });
+
+    test('keeps Super on functional keys in Kitty mode', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.keyInput(TerminalKey.arrowRight, superKey: true);
+      expect(output, ['\x1b[C']);
+      output.clear();
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.arrowRight, superKey: true);
+      terminal.keyInput(TerminalKey.delete, superKey: true, shift: true);
+
+      expect(output, ['\x1b[1;9C', '\x1b[3;10~']);
+    });
+
+    test('encodes macOS Option+arrow as Alt+arrow in Kitty mode', () {
+      final output = <String>[];
+      final terminal = Terminal(
+        onOutput: output.add,
+        platform: TerminalTargetPlatform.macos,
+      );
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.arrowRight, alt: true);
+      terminal.keyInput(TerminalKey.arrowLeft, alt: true);
+      terminal.keyInput(TerminalKey.arrowUp, alt: true);
+
+      expect(output, ['\x1b[1;3C', '\x1b[1;3D', '\x1b[1;3A']);
     });
 
     test('encodes modified keypad Enter as the main Enter key', () {

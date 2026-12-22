@@ -1,13 +1,13 @@
 name: xterm3
 description: Maintained Flutter terminal emulator package with fast rendering and broad VT/xterm compatibility.
-version: 6.6.0
+version: 6.7.0
 homepage: https://github.com/klc/xterm3
 repository: https://github.com/klc/xterm3
 issue_tracker: https://github.com/klc/xterm3/issues
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
-  flutter: ">=3.19.0"
+  flutter: ">=3.29.0"
 
 dependencies:
   characters: ^1.4.0

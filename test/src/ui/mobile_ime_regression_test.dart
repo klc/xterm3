@@ -1,4 +1,7 @@
+import 'dart:ui' show Scene, SemanticsUpdate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm3/xterm.dart';
 
@@ -389,6 +392,269 @@ void main() {
       expect(tester.testTextInput.editingState?['text'], '  ');
     },
   );
+
+  // A closed connection takes the input method's text with it, so whatever it
+  // had not committed is sent and none of it may linger in the view.
+  for (final deleteDetection in [false, true]) {
+    group(
+        'Composition open when the connection ends '
+        '(deleteDetection: $deleteDetection)', () {
+      final prefix = deleteDetection ? '  ' : '';
+
+      // The preview is painted by the view's private render widget.
+      String? preview(WidgetTester tester) {
+        final view = tester.widget(find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_TerminalView',
+        ));
+        return (view as dynamic).composingText as String?;
+      }
+
+      testWidgets('closeKeyboard sends it and releases hardware keys', (
+        tester,
+      ) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        compose(tester, prefix, 'ls', collapsed: false);
+        await tester.pump();
+        expect(preview(tester), 'ls');
+
+        viewKey.currentState!.closeKeyboard();
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(preview(tester), isNull);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(output, ['ls', '\r']);
+      });
+
+      testWidgets('losing focus sends it once', (tester) async {
+        final (output, _) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        final focusNode = FocusManager.instance.primaryFocus!;
+        compose(tester, prefix, 'q', collapsed: false);
+        await tester.pump();
+
+        focusNode.unfocus();
+        await tester.pump();
+        // The focus change lands after that frame.
+        await tester.pump();
+        expect(output, ['q']);
+        expect(preview(tester), isNull);
+
+        focusNode.requestFocus();
+        await tester.pump();
+        compose(tester, prefix, 'l', collapsed: false);
+        compose(tester, prefix, 'l', collapsed: true);
+        expect(output, ['q', 'l']);
+      });
+
+      testWidgets('the platform closing the connection sends it', (
+        tester,
+      ) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        compose(tester, prefix, 'ls', collapsed: false);
+
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(viewKey.currentState!.hasInputConnection, isFalse);
+
+        viewKey.currentState!.requestKeyboard();
+        expect(viewKey.currentState!.hasInputConnection, isTrue);
+      });
+
+      testWidgets('swapping the terminal sends it to the old one', (
+        tester,
+      ) async {
+        final outputA = <String>[];
+        final outputB = <String>[];
+        final terminalA = Terminal(onOutput: outputA.add);
+        final terminalB = Terminal(onOutput: outputB.add);
+        for (final terminal in [terminalA, terminalB]) {
+          terminal.write('line\r\n' * 200);
+        }
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+        var scrolls = 0;
+        Widget view(Terminal terminal) {
+          return MaterialApp(
+            home: StatefulBuilder(
+              // An app that rebuilds as the view scrolls, to show a button.
+              builder: (context, setState) =>
+                  NotificationListener<ScrollNotification>(
+                onNotification: (_) {
+                  setState(() => scrolls++);
+                  return false;
+                },
+                child: TerminalView(
+                  terminal,
+                  autofocus: true,
+                  deleteDetection: deleteDetection,
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(view(terminalA));
+        await tester.pump();
+        compose(tester, prefix, 'rm', collapsed: false);
+        scrollController.jumpTo(0);
+        await tester.pump();
+
+        await tester.pumpWidget(view(terminalB));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(outputA, ['rm']);
+        expect(preview(tester), isNull);
+
+        // The input method's delayed commit of the same text is not repeated.
+        compose(tester, prefix, 'rm', collapsed: true);
+        expect(outputB, isEmpty);
+
+        compose(tester, prefix, 'x', collapsed: true);
+        expect(outputA, ['rm']);
+        expect(outputB, ['x']);
+      });
+
+      testWidgets('removing a scrolled-up view sends it', (tester) async {
+        final (output, viewKey) = await pumpTerminal(
+          tester,
+          deleteDetection: deleteDetection,
+        );
+        viewKey.currentState!.widget.terminal.write('line\r\n' * 200);
+        await tester.pump();
+        compose(tester, prefix, 'ls', collapsed: false);
+        viewKey.currentState!.scrollableState!.position.jumpTo(0);
+        await tester.pump();
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        expect(output, ['ls']);
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
+
+  testWidgets(
+      'swapping a focused node for an unfocused one closes the '
+      'connection', (tester) async {
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+    final viewKey = GlobalKey<TerminalViewState>();
+    final focusNode1 = FocusNode();
+    final focusNode2 = FocusNode();
+    addTearDown(focusNode1.dispose);
+    addTearDown(focusNode2.dispose);
+    Widget view(FocusNode focusNode) => MaterialApp(
+          home: TerminalView(terminal, key: viewKey, focusNode: focusNode),
+        );
+
+    await tester.pumpWidget(view(focusNode1));
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump();
+    expect(viewKey.currentState!.hasInputConnection, isTrue);
+
+    await tester.pumpWidget(view(focusNode2));
+    await tester.pump();
+    expect(focusNode2.hasFocus, isFalse);
+    expect(viewKey.currentState!.hasInputConnection, isFalse);
+
+    focusNode2.requestFocus();
+    await tester.pump();
+    expect(viewKey.currentState!.hasInputConnection, isTrue);
+    compose(tester, '', 'a', collapsed: true);
+    expect(output, ['a']);
+  });
+
+  testWidgets('every connection is told where the caret is', (tester) async {
+    int caretRects() => tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setCaretRect')
+        .length;
+    final terminal = Terminal()..write('prompt');
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    await tester.pumpWidget(
+      MaterialApp(home: TerminalView(terminal, focusNode: focusNode)),
+    );
+
+    // The terminal is idle throughout, so its caret never moves.
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(caretRects(), 1);
+
+    focusNode.unfocus();
+    await tester.pump();
+    await tester.pump();
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(caretRects(), 2);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalView(Terminal()..write('other'), focusNode: focusNode),
+      ),
+    );
+    await tester.pump();
+    expect(caretRects(), 3);
+  });
+
+  testWidgets('the connection is opened for the view the widget is in', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrapWithView: false,
+      View(
+        view: _SecondView(tester.view),
+        child: MaterialApp(home: TerminalView(Terminal(), autofocus: true)),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.testTextInput.setClientArgs!['viewId'], _SecondView.id);
+  });
+
+  for (final enable in [true, false]) {
+    testWidgets(
+        'turning deleteDetection ${enable ? 'on' : 'off'} keeps the '
+        'text around it intact', (tester) async {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+      Widget view({required bool deleteDetection}) {
+        return MaterialApp(
+          home: TerminalView(
+            terminal,
+            autofocus: true,
+            deleteDetection: deleteDetection,
+          ),
+        );
+      }
+
+      await tester.pumpWidget(view(deleteDetection: !enable));
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump();
+      compose(tester, enable ? '' : '  ', 'ls', collapsed: false);
+
+      await tester.pumpWidget(view(deleteDetection: enable));
+      await tester.pump();
+      expect(output, ['ls']);
+
+      // The keyboard appends to the text the framework last gave it.
+      final platformText = tester.testTextInput.editingState!['text'] as String;
+      compose(tester, platformText, 'a', collapsed: true);
+      expect(output, ['ls', 'a']);
+    });
+  }
 
   // A keyboard can move the caret inside the sentinel without changing the
   // text: HeliBoard's space-bar swipe calls setSelection, an iOS two-finger
@@ -807,4 +1073,26 @@ void main() {
       expect(output.join(), '\x1b[200~a\nb\x1b[201~');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
+}
+
+/// Another view of the platform, as a second window has, on top of the test's.
+class _SecondView extends TestFlutterView {
+  _SecondView(TestFlutterView view)
+      : super(
+          view: view,
+          platformDispatcher: view.platformDispatcher,
+          display: view.display,
+        );
+
+  static const id = 100;
+
+  @override
+  int get viewId => id;
+
+  // The engine only knows the real view.
+  @override
+  void render(Scene scene, {Size? size}) {}
+
+  @override
+  void updateSemantics(SemanticsUpdate update) {}
 }

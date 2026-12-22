@@ -1,6 +1,7 @@
 import 'package:xterm3/src/core/input/composed_text.dart';
 import 'package:xterm3/src/core/input/event.dart';
 import 'package:xterm3/src/core/input/keys.dart';
+import 'package:xterm3/src/core/platform.dart';
 
 /// Translates key presses using Kitty's progressive keyboard protocol.
 ///
@@ -263,11 +264,16 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
     TerminalKeyboardEvent event,
     int characterCode,
   ) {
+    // "The shifted key must be present only if shift is also present in the
+    // modifiers": Caps Lock and AltGr change the text as well.
+    if (!event.shift) {
+      return null;
+    }
     final text = event.text;
     if (text == null) {
       final isLetter = event.key.index >= TerminalKey.keyA.index &&
           event.key.index <= TerminalKey.keyZ.index;
-      if (event.shift && isLetter) {
+      if (isLetter) {
         return characterCode - 32;
       }
       return null;
@@ -307,8 +313,12 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
   }
 
   String? _functionalSequence(TerminalKeyboardEvent event, int mode) {
-    if (event.type == TerminalKeyEventType.press ||
-        mode & _reportEventTypes == 0) {
+    if (!_reportsRelease(event, mode)) {
+      return null;
+    }
+    final reportsEventType = event.type != TerminalKeyEventType.press &&
+        mode & _reportEventTypes != 0;
+    if (!reportsEventType && !_isKeytabUnfit(event)) {
       return null;
     }
     final mapping = switch (event.key) {
@@ -324,7 +334,7 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       TerminalKey.arrowDown => ('1', 'B'),
       TerminalKey.f1 => ('1', 'P'),
       TerminalKey.f2 => ('1', 'Q'),
-      TerminalKey.f3 => ('1', 'R'),
+      TerminalKey.f3 => ('13', '~'),
       TerminalKey.f4 => ('1', 'S'),
       TerminalKey.f5 => ('15', '~'),
       TerminalKey.f6 => ('17', '~'),
@@ -340,6 +350,18 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       return null;
     }
     return _sequence(mapping.$1, event, terminator: mapping.$2);
+  }
+
+  /// Whether the legacy sequence of a functional key press, which the keytab
+  /// otherwise supplies, says something else under this protocol.
+  bool _isKeytabUnfit(TerminalKeyboardEvent event) {
+    // The legacy CSI 1 ; 2 R is a cursor position report too, so the protocol
+    // dropped it for CSI 13 ~.
+    if (event.key == TerminalKey.f3) return true;
+    // The keytab does not know Super and would drop it, and for Option+arrow on
+    // macOS it has the word motions ESC f and ESC b, which are Alt+F and Alt+B.
+    return event.superKey ||
+        (event.alt && event.platform == TerminalTargetPlatform.macos);
   }
 
   int? _controlKeyCode(TerminalKey key) {

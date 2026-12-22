@@ -1,11 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:xterm3/src/core/buffer/cell_offset.dart';
 import 'package:xterm3/src/core/buffer/line.dart';
 import 'package:xterm3/src/core/mouse/button.dart';
 import 'package:xterm3/src/core/mouse/button_state.dart';
 import 'package:xterm3/src/core/mouse/mode.dart';
 import 'package:xterm3/src/core/mouse/modifiers.dart';
+import 'package:xterm3/src/terminal.dart';
 import 'package:xterm3/src/terminal_view.dart';
 import 'package:xterm3/src/ui/controller.dart';
 import 'package:xterm3/src/ui/gesture/gesture_detector.dart';
@@ -85,6 +87,15 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   final Map<int, int> _reportedMouseButtons = {};
 
+  /// Where the mouse last was, to release its buttons there.
+  var _lastMousePosition = Offset.zero;
+
+  /// Where the last mouse report was, in the unit the application gets.
+  CellOffset? _lastReportedMousePosition;
+
+  /// The terminal the reported presses went to.
+  late Terminal _terminal;
+
   /// The render terminal, button and position of a touch tap-down reported
   /// to the application, kept so that a tap cancelled by a scroll or a long
   /// press still releases it.
@@ -96,6 +107,27 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   EdgeDraggingAutoScroller? _selectionAutoScroller;
 
   ScrollableState? _selectionAutoScrollerOwner;
+
+  @override
+  void initState() {
+    super.initState();
+    _terminal = terminalView.widget.terminal;
+  }
+
+  @override
+  void didUpdateWidget(TerminalGestureHandler oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final terminal = terminalView.widget.terminal;
+    if (terminal == _terminal) return;
+    // The render object still has the old terminal here, so the presses it was
+    // told of are released there and not in the new one.
+    for (final pointer in _reportedMouseButtons.keys.toList()) {
+      _releaseMouseButtons(pointer, ~0, _lastMousePosition);
+    }
+    onTapCancel();
+    _lastReportedMousePosition = null;
+    _terminal = terminal;
+  }
 
   @override
   void dispose() {
@@ -144,10 +176,22 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   void _onPointerDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
+    _lastMousePosition = event.localPosition;
+    _reportMouseButtonChange(event);
+  }
 
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    _reportMouseButtonChange(event);
+  }
+
+  /// Reports the buttons that went up or down since the last event.
+  void _reportMouseButtonChange(PointerEvent event) {
     final previousButtons = _pressedMouseButtons[event.pointer] ?? 0;
     final pressedButtons = event.buttons & ~previousButtons;
-    _pressedMouseButtons[event.pointer] = event.buttons;
+    final releasedButtons = previousButtons & ~event.buttons;
+    _updatePressedMouseButtons(event.pointer, event.buttons);
+    _releaseMouseButtons(event.pointer, releasedButtons, event.localPosition);
     if (!_shouldSendTapEvent) return;
 
     var reportedButtons = _reportedMouseButtons[event.pointer] ?? 0;
@@ -159,19 +203,13 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
         event.localPosition,
         modifiers: _currentModifiers(),
       );
-      if (handled) reportedButtons |= buttonMask;
+      if (handled) {
+        reportedButtons |= buttonMask;
+        _lastReportedMousePosition = _mouseReportPosition(event.localPosition);
+      }
     }
     if (reportedButtons == 0) return;
     _reportedMouseButtons[event.pointer] = reportedButtons;
-  }
-
-  void _onPointerUp(PointerUpEvent event) {
-    if (event.kind != PointerDeviceKind.mouse) return;
-
-    final previousButtons = _pressedMouseButtons[event.pointer] ?? 0;
-    final releasedButtons = previousButtons & ~event.buttons;
-    _updatePressedMouseButtons(event.pointer, event.buttons);
-    _releaseMouseButtons(event.pointer, releasedButtons, event.localPosition);
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -217,6 +255,15 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   void _onPointerMotion(PointerEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
+    _lastMousePosition = event.localPosition;
+
+    // A second button going down, or the first of two going up, arrives as a
+    // move: the pointer was down before and still is.
+    if (event is PointerMoveEvent &&
+        event.buttons != _pressedMouseButtons[event.pointer]) {
+      _reportMouseButtonChange(event);
+      return;
+    }
 
     final input = switch (event.buttons) {
       0 => PointerInput.move,
@@ -228,13 +275,29 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       return;
     }
 
-    renderTerminal.mouseEvent(
+    // "Motion events are reported only if the mouse pointer has moved to a
+    // different character cell."
+    final position = _mouseReportPosition(event.localPosition);
+    if (position == _lastReportedMousePosition) return;
+
+    final handled = renderTerminal.mouseEvent(
       _buttonForButtons(event.buttons),
       TerminalMouseButtonState.down,
       event.localPosition,
       motion: true,
       modifiers: _currentModifiers(),
     );
+    _lastReportedMousePosition = handled ? position : null;
+  }
+
+  /// The screen cell at [position], or the pixel in SGR-Pixels mode.
+  CellOffset _mouseReportPosition(Offset position) {
+    final terminal = widget.terminalView.widget.terminal;
+    if (terminal.mouseReportMode == MouseReportMode.sgrPixels) {
+      return CellOffset(position.dx.floor(), position.dy.floor());
+    }
+    final cell = renderTerminal.getCellOffset(position);
+    return CellOffset(cell.x, cell.y - terminal.buffer.scrollBack);
   }
 
   TerminalMouseButton _buttonForButtons(int buttons) {
@@ -278,11 +341,12 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     TerminalMouseButton button, {
     bool forceCallback = false,
   }) {
+    final pressWasReported = _reportedTouchPress != null;
     _reportedTouchPress = null;
     // Check if the terminal should and can handle the tap up event.
     var handled =
         details.kind == PointerDeviceKind.mouse && _applicationHandlesTap;
-    if (details.kind != PointerDeviceKind.mouse && _shouldSendTapEvent) {
+    if (pressWasReported && _shouldSendTapEvent) {
       handled = renderTerminal.mouseEvent(
         button,
         TerminalMouseButtonState.up,

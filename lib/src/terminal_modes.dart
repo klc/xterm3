@@ -10,11 +10,9 @@ part of 'terminal.dart';
 /// the fields with their own reset methods here makes that a single-site
 /// change again.
 ///
-/// [reset] and [softReset] intentionally differ: full [reset] additionally
-/// clears [_cursorLineHighlightMode], which [softReset] (DECSTR) does not
-/// touch. This mirrors the exact behaviour of the original hand-written
-/// `Terminal.reset`/`Terminal.softReset` methods and must not be
-/// "normalized" away.
+/// [reset] and [softReset] intentionally differ: [softReset] (DECSTR) covers
+/// only what xterm resets on it, plus the modes xterm does not have. The
+/// difference must not be "normalized" away.
 class _TerminalModes {
   _ProtectionMode _protectionMode = _ProtectionMode.off;
 
@@ -134,37 +132,22 @@ class _TerminalModes {
     _modifyOtherKeysMode = 0;
   }
 
-  /// Soft mode reset (DECSTR). Does not touch [_cursorLineHighlightMode].
+  /// Soft mode reset (DECSTR). Leaves the modes alone that xterm resets on RIS
+  /// only: mouse, focus and paste reporting, the display and key modes.
   void softReset() {
     _synchronizedUpdateMode = false;
     _protectionMode = _ProtectionMode.off;
     _insertMode = false;
-    _sendReceiveMode = true;
     _keyboardActionMode = false;
-    _lineFeedMode = false;
     _cursorKeysMode = false;
-    _reverseDisplayMode = false;
     _originMode = false;
-    _enableColumnMode = false;
-    _slowScrollMode = false;
     _autoWrapMode = true;
-    _autoRepeatMode = false;
     _reverseWrapMode = false;
     _reverseWrapExtendedMode = false;
-    _mouseMode = MouseMode.none;
-    _mouseReportMode = MouseReportMode.normal;
     _cursorBlinkMode = false;
     _cursorVisibleMode = true;
     _applicationCursorType = null;
     _appKeypadMode = false;
-    _ignoreKeypadWithNumLockMode = true;
-    _backarrowKeyMode = false;
-    _reportFocusMode = false;
-    _mouseShiftCaptureMode = false;
-    _altBufferMouseScrollMode = false;
-    _altEscPrefixMode = true;
-    _altSendsEscapeMode = false;
-    _bracketedPasteMode = false;
     _inBandSizeReportMode = false;
     _reportColorSchemeMode = false;
     _graphemeClusterMode = true;

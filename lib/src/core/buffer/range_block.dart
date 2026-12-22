@@ -29,9 +29,16 @@ class BufferRangeBlock extends BufferRange {
   }
 
   @override
-  Iterable<BufferSegment> toSegments() sync* {
+  Iterable<BufferSegment> toSegments() {
     final range = normalized;
-    for (var i = range.begin.y; i <= range.end.y; i++) {
+    return segmentsBetween(range.begin.y, range.end.y);
+  }
+
+  @override
+  Iterable<BufferSegment> segmentsBetween(int firstLine, int lastLine) sync* {
+    final range = normalized;
+    final last = min(range.end.y, lastLine);
+    for (var i = max(range.begin.y, firstLine); i <= last; i++) {
       yield BufferSegment(this, i, range.begin.x, range.end.x);
     }
   }

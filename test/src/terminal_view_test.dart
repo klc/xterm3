@@ -1628,6 +1628,56 @@ void main() {
       scrollController.dispose();
     });
 
+    // Kitty flags 1|2 report releases; 8 adds the modifier keys themselves.
+    for (final flags in [3, 11]) {
+      testWidgets(
+          'kitty flags $flags: a shortcut does not send its release '
+          'or scroll back down', (tester) async {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+        for (var line = 0; line < 200; line++) {
+          terminal.write('line $line\r\n');
+        }
+        terminal.write('\x1b[=${flags}u');
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TerminalView(
+                terminal,
+                autofocus: true,
+                scrollController: scrollController,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.pageUp);
+        await tester.pump();
+        final scrolledUp = scrollController.offset;
+        expect(scrolledUp, lessThan(scrollController.position.maxScrollExtent));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.pageUp);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(scrollController.offset, scrolledUp);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(scrollController.offset, scrolledUp);
+
+        // PageUp is CSI 5, C is CSI 99.
+        expect(output.where((v) => v.startsWith('\x1b[5;')), isEmpty);
+        expect(output.where((v) => v.startsWith('\x1b[99')), isEmpty);
+      });
+    }
+
     testWidgets('shift navigation remains available to alternate-screen apps', (
       tester,
     ) async {
@@ -2760,6 +2810,39 @@ void main() {
       expect(terminalOutput, ['\x1b[233;;233u', '你好']);
     });
 
+    testWidgets('tells a soft keyboard capital from its small letter', (
+      tester,
+    ) async {
+      final terminalOutput = <String>[];
+      final terminal = Terminal(onOutput: terminalOutput.add);
+
+      await tester.pumpWidget(MaterialApp(
+        home: TerminalView(terminal, autofocus: true),
+      ));
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump(const Duration(seconds: 1));
+
+      Future<void> type(List<String> letters) async {
+        for (final letter in letters) {
+          binding.testTextInput.enterText(letter);
+          await binding.idle();
+        }
+      }
+
+      await type(['a', 'A', 'É', 'İ']);
+      expect(terminalOutput, ['a', 'A', 'É', 'İ']);
+      terminalOutput.clear();
+
+      terminal.write('\x1b[=8u');
+      await type(['a', 'A', 'É', 'İ']);
+      expect(terminalOutput, [
+        '\x1b[97u',
+        '\x1b[97;2u',
+        '\x1b[233;2u',
+        '\x1b[304u',
+      ]);
+    });
+
     testWidgets('falls back to shifted printable symbols', (tester) async {
       final terminalOutput = <String>[];
       final terminal = Terminal(onOutput: terminalOutput.add);
@@ -3227,6 +3310,38 @@ void main() {
 
       expect(controller.selection, isNull);
       expect(tester.testTextInput.isVisible, isFalse);
+    });
+
+    testWidgets('a mouse click that clears a selection focuses the view', (
+      tester,
+    ) async {
+      final terminal = Terminal()..write('some text');
+      final controller = TerminalController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TerminalView(
+            terminal,
+            controller: controller,
+            focusNode: focusNode,
+          ),
+        ),
+      );
+      controller.setSelection(
+        terminal.buffer.createAnchor(0, 0),
+        terminal.buffer.createAnchor(4, 0),
+      );
+
+      await tester.tap(
+        find.byType(TerminalView),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+
+      expect(controller.selection, isNull);
+      expect(focusNode.hasFocus, isTrue);
     });
 
     testWidgets('a touch tap in a mouse-reporting app opens the keyboard', (

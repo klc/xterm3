@@ -139,6 +139,123 @@ void main() {
     expect(pos.pixels, pos.maxScrollExtent);
   });
 
+  testWidgets('a view that grows down to the bottom follows output',
+      (tester) async {
+    Widget app(Terminal t, double height) => MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 400, height: height, child: TerminalView(t)),
+          ),
+        );
+    final t = Terminal(maxLines: 10000);
+    await tester.pumpWidget(app(t, 200));
+    for (var i = 0; i < 100; i++) {
+      t.write('line $i\r\n');
+    }
+    await tester.pump();
+    final pos = _pos(tester);
+    pos.jumpTo(pos.maxScrollExtent - 40);
+    await tester.pump();
+
+    // Growing by less than the distance to the bottom leaves the view where
+    // it is.
+    await tester.pumpWidget(app(t, 220));
+    await tester.pumpAndSettle();
+    final held = pos.pixels;
+    expect(held, lessThan(pos.maxScrollExtent));
+    t.write('held\r\n');
+    await tester.pump();
+    expect(pos.pixels, held);
+
+    await tester.pumpWidget(app(t, 400));
+    await tester.pumpAndSettle();
+    expect(pos.pixels, pos.maxScrollExtent);
+    for (var i = 0; i < 5; i++) {
+      t.write('tail $i\r\n');
+      await tester.pump();
+    }
+    expect(pos.pixels, pos.maxScrollExtent);
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
+
+  testWidgets('a font size change keeps a scrolled-up view on its text',
+      (tester) async {
+    Widget app(Terminal t, double fontSize) => MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child:
+                  TerminalView(t, textStyle: TerminalStyle(fontSize: fontSize)),
+            ),
+          ),
+        );
+    String topRow(Terminal t) {
+      final y = _render(tester).getCellOffset(const Offset(1, 1)).y;
+      return t.buffer.lines[y].toString().trim();
+    }
+
+    final t = Terminal(maxLines: 10000);
+    await tester.pumpWidget(app(t, 10));
+    for (var i = 0; i < 500; i++) {
+      // Every other line wraps, and wraps elsewhere at another font size.
+      t.write('line $i\r\n${'x' * 90}\r\n');
+    }
+    await tester.pump();
+    final pos = _pos(tester);
+    pos.jumpTo(_render(tester).lineHeight * 800);
+    await tester.pump();
+    expect(topRow(t), 'line 200');
+
+    for (final fontSize in [14.0, 8.0, 10.0]) {
+      await tester.pumpWidget(app(t, fontSize));
+      await tester.pump();
+      expect(topRow(t), 'line 200', reason: 'font size $fontSize');
+    }
+    expect(pos.pixels, closeTo(_render(tester).lineHeight * 800, 0.01));
+
+    // At the bottom the view stays there.
+    pos.jumpTo(pos.maxScrollExtent);
+    await tester.pumpWidget(app(t, 14));
+    await tester.pump();
+    expect(pos.pixels, pos.maxScrollExtent);
+  });
+
+  testWidgets('the cursor blinks as the terminal of the view asks',
+      (tester) async {
+    final focused = FocusNode();
+    addTearDown(focused.dispose);
+    final steady = Terminal()..write('\x1b[?12l');
+    final blinking = Terminal()..write('\x1b[?12h');
+    Widget app(Terminal t) =>
+        MaterialApp(home: TerminalView(t, focusNode: focused));
+
+    Future<bool> blinks() async {
+      var hidden = false;
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 750));
+        hidden |= !_render(tester).isCursorBlinkVisible;
+      }
+      return hidden;
+    }
+
+    await tester.pumpWidget(app(steady));
+    focused.requestFocus();
+    await tester.pump();
+    expect(await blinks(), isFalse);
+
+    await tester.pumpWidget(app(blinking));
+    expect(await blinks(), isTrue);
+
+    await tester.pumpWidget(app(steady));
+    expect(await blinks(), isFalse);
+
+    // Let the blink timers run out.
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   group('flick at the bottom while streaming', () {
     final platforms = TargetPlatformVariant({
       TargetPlatform.macOS,

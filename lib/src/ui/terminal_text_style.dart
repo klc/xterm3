@@ -84,7 +84,7 @@ class TerminalStyle {
       fontSize: textStyle.fontSize ?? _kDefaultFontSize,
       height: textStyle.height ?? _kDefaultHeight,
       fontFamily: textStyle.fontFamily ??
-          textStyle.fontFamilyFallback?.first ??
+          textStyle.fontFamilyFallback?.firstOrNull ??
           _kDefaultFontFamily,
       fontFamilyFallback:
           textStyle.fontFamilyFallback ?? _kDefaultFontFamilyFallback,

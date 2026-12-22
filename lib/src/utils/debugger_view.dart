@@ -1,5 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:xterm3/src/utils/debugger.dart';
+
+const _blue = Color(0xFF2196F3);
+const _red = Color(0xFFF44336);
 
 class TerminalDebuggerView extends StatefulWidget {
   const TerminalDebuggerView(
@@ -104,7 +107,7 @@ class _CommandItem extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             border: Border.all(
-              color: selected ? Colors.blue : Colors.transparent,
+              color: selected ? _blue : const Color(0x00000000),
               width: 2,
             ),
             borderRadius: BorderRadius.circular(5),
@@ -116,7 +119,7 @@ class _CommandItem extends StatelessWidget {
                 child: Text(
                   '${index + 1}',
                   style: TextStyle(
-                    color: selected ? Colors.blue : Colors.black,
+                    color: selected ? _blue : const Color(0xFF000000),
                     fontSize: 14,
                     fontFamily: 'monospace',
                     fontFamilyFallback: [
@@ -145,7 +148,7 @@ class _CommandItem extends StatelessWidget {
                 child: Text(
                   command.escapedChars,
                   style: TextStyle(
-                    color: command.error ? Colors.red : null,
+                    color: command.error ? _red : null,
                     fontSize: 14,
                   ),
                 ),
@@ -155,7 +158,7 @@ class _CommandItem extends StatelessWidget {
                   child: Text(
                     command.explanation.join(','),
                     style: TextStyle(
-                      color: command.error ? Colors.red : null,
+                      color: command.error ? _red : null,
                       fontSize: 14,
                     ),
                   ),

@@ -74,12 +74,13 @@ void main() {
         );
         t.write(text);
 
-        // Move the cursor back within its row; CUB first cancels a pending
-        // wrap, so the logical offset is length - back either way.
-        final rowColumn = length % width == 0 ? width : length % width;
+        // Move the cursor back within its row. In a full row it is on the last
+        // character, waiting to wrap, and CUB counts from there.
+        final pendingWrap = length % width == 0;
+        final rowColumn = pendingWrap ? width - 1 : length % width;
         final back = moveBack ? random.nextInt(rowColumn + 1) : 0;
         if (back > 0) t.write('\x1b[${back}D');
-        final offset = length - back;
+        final offset = length - back - (pendingWrap && back > 0 ? 1 : 0);
 
         final steps = <String>[];
         for (var i = 0; i < 1 + random.nextInt(6); i++) {
@@ -337,5 +338,113 @@ void main() {
     t.write('\x1b8');
 
     expect(t.buffer.cursorY, 2);
+  });
+
+  test('line feed outside the horizontal margins still moves the cursor', () {
+    for (final column in [1, 15]) {
+      final terminal = Terminal()..resize(20, 6);
+      terminal.write('\x1b[?69h\x1b[5;10s\x1b[1;5r\x1b[1;${column}H\n');
+      expect(terminal.buffer.cursorY, 1);
+      terminal.write('\x1bM');
+      expect(terminal.buffer.cursorY, 0);
+
+      // On the margins themselves it neither moves nor scrolls the region.
+      terminal.write('\x1b[5;5Hkeep\x1b[5;${column}H\n');
+      expect(terminal.buffer.cursorY, 4);
+      terminal.write('\x1b[1;5Htop\x1b[1;${column}H\x1bM');
+      expect(terminal.buffer.cursorY, 0);
+      expect(terminal.buffer.lines[4].toString(), '    keep');
+      expect(terminal.buffer.lines[0].toString(), '    top');
+    }
+  });
+
+  test('line feed on the last row below the scroll region scrolls nothing', () {
+    for (final screen in ['', '\x1b[?1049h']) {
+      final terminal = Terminal()..resize(10, 5);
+      terminal.write('${screen}one\r\ntwo\x1b[5;1Hstatus\x1b[1;4r');
+      terminal.write('\x1b[5;1H\n\n');
+
+      final buffer = terminal.buffer;
+      expect(buffer.scrollBack, 0);
+      expect(buffer.cursorY, 4);
+      expect(buffer.lines[0].toString(), 'one');
+      expect(buffer.lines[4].toString(), 'status');
+    }
+  });
+
+  test('cursor movement leaves a pending wrap for the last column', () {
+    // Each sequence follows `ABCDE` on a 5-column screen, cursor on row 2.
+    final cases = {
+      '\bX': ['', 'ABCXE', ''],
+      '\x1b[2DX': ['', 'ABXDE', ''],
+      '\x1b[AX': ['    X', 'ABCDE', ''],
+      '\x1b[BX': ['', 'ABCDE', '    X'],
+      '\nX': ['', 'ABCDE', '    X'],
+      '\x1bMX': ['    X', 'ABCDE', ''],
+      // With reverse wrap the first step back is the pending wrap itself.
+      '\x1b[?45h\bX': ['', 'ABCDX', ''],
+    };
+    for (final MapEntry(key: sequence, value: rows) in cases.entries) {
+      final terminal = Terminal()..resize(5, 3);
+      terminal.write('\x1b[2;1HABCDE$sequence');
+      expect(
+        [for (var y = 0; y < 3; y++) terminal.buffer.lines[y].toString()],
+        rows,
+        reason: '${sequence.codeUnits}',
+      );
+    }
+  });
+
+  test('scrolling inside the side margins keeps the background', () {
+    final blue = CellColor.named | NamedColor.blue;
+    for (final sequence in ['\x1b[S', '\x1b[T', '\x1b[2;3H\x1b[M']) {
+      final terminal = Terminal()..resize(8, 4);
+      terminal.write('\x1b[44m\x1b[2J\x1b[?69h\x1b[3;6s$sequence');
+      for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 8; x++) {
+          expect(terminal.buffer.lines[y].getBackground(x), blue,
+              reason: '${sequence.codeUnits} at $x,$y');
+        }
+      }
+    }
+  });
+
+  test('a copy that cuts a wide character in two leaves no half of it', () {
+    // The side margins cut the first row's wide character on their left, and
+    // the one that scrolls in on their right.
+    final scrolled = Terminal()..resize(8, 2);
+    scrolled.write('ab中cd\r\n12345中\x1b[?69h\x1b[4;6s\x1b[S');
+    expect(scrolled.buffer.lines[0].toString(), 'ab 45');
+    expect(scrolled.buffer.lines[0].getWidth(2), 0);
+    expect(scrolled.buffer.lines[0].getWidth(5), 0);
+
+    // DECCRA of the first half to the last column.
+    final copied = Terminal()..resize(8, 2);
+    copied.write('中\x1b[1;1;1;1;1;2;8;1\$v');
+    expect(copied.buffer.lines[1].getWidth(7), 0);
+    expect(copied.buffer.lines[1].getCodePoint(7), 0);
+  });
+
+  test('insert mode pushes text no further than the right margin', () {
+    final terminal = Terminal()..resize(20, 2);
+    terminal.write('0123456789ABCDEFGHIJ\x1b[?69h\x1b[3;10s\x1b[4h');
+    terminal.write('\x1b[1;5HZ');
+    expect(terminal.buffer.lines[0].toString(), '0123Z45678ABCDEFGHIJ');
+    terminal.write('\x1b[1;5H中');
+    expect(terminal.buffer.lines[0].toString(), '0123中Z456ABCDEFGHIJ');
+    // Right of the margin, to the edge of the screen.
+    terminal.write('\x1b[1;15HZ');
+    expect(terminal.buffer.lines[0].toString(), '0123中Z456ABCDZEFGHI');
+  });
+
+  test('the alt buffer has no scrollback after a resize on the main one', () {
+    // Mode 47 neither clears the alt screen nor moves its cursor.
+    final terminal = Terminal()..resize(10, 10);
+    terminal.write('\x1b[?47h\x1b[10;1Hlast\x1b[?47l');
+    terminal.resize(10, 5);
+    terminal.write('\x1b[?47h');
+
+    expect(terminal.buffer.height, 5);
+    expect(terminal.buffer.lines[4].toString(), 'last');
   });
 }

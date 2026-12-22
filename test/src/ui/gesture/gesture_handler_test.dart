@@ -330,6 +330,60 @@ void main() {
       controller.dispose();
     });
 
+    testWidgets('double tap works after a double tap that became a drag', (
+      tester,
+    ) async {
+      final terminal = Terminal(maxLines: 20)..resize(20, 5);
+      terminal.write('hello world');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester
+          .pumpWidget(harness(terminal: terminal, controller: controller));
+      await tester.pump();
+      final rt = viewKey.currentState!.renderTerminal;
+      final global = globalOf(tester, cellCenter(rt, 1, 0));
+
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      final gesture = await tester.startGesture(
+        global,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(kPressTimeout + const Duration(milliseconds: 20));
+      await gesture.moveBy(Offset(rt.cellSize.width * 6, 0));
+      await gesture.up();
+      await tester.pump(kDoubleTapTimeout);
+      controller.clearSelection();
+
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      await tester.tapAt(global, kind: PointerDeviceKind.mouse);
+      expect(terminal.buffer.getText(controller.selection), 'hello');
+      await tester.pump(kDoubleTapTimeout);
+    });
+
+    testWidgets('a tap elsewhere does not cut the next double tap short', (
+      tester,
+    ) async {
+      final terminal = Terminal(maxLines: 20)..resize(40, 5);
+      terminal.write('hello ${' ' * 20}world');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester
+          .pumpWidget(harness(terminal: terminal, controller: controller));
+      await tester.pump();
+      final rt = viewKey.currentState!.renderTerminal;
+      final first = globalOf(tester, cellCenter(rt, 1, 0));
+      final second = globalOf(tester, cellCenter(rt, 28, 0));
+
+      await tester.tapAt(first, kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapTimeout * 0.7);
+      await tester.tapAt(second, kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapTimeout * 0.7);
+      await tester.tapAt(second, kind: PointerDeviceKind.mouse);
+      expect(controller.selection, isNotNull);
+      expect(terminal.buffer.getText(controller.selection), 'world');
+      await tester.pump(kDoubleTapTimeout);
+    });
+
     testWidgets(
       'double tap is suppressed while the application handles taps',
       (tester) async {
@@ -817,6 +871,98 @@ void main() {
       expect(isLeftPress(output[0]), isTrue);
       expect(isLeftRelease(output[1]), isTrue);
     });
+
+    testWidgets('each button of a chord is pressed and released on its own', (
+      tester,
+    ) async {
+      final output = await pumpMouseApp(tester);
+      final position = viewPoint(tester, const Offset(200, 150));
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      const both = kPrimaryButton | kSecondaryButton;
+
+      for (final event in [
+        pointer.down(position),
+        pointer.move(position, buttons: both),
+        pointer.move(position, buttons: kSecondaryButton),
+        pointer.up(),
+      ]) {
+        await tester.sendEventToBinding(event);
+      }
+      await tester.pumpAndSettle();
+
+      // Left is button 0, right is button 2.
+      expect(
+        [for (final report in output) (report[3], report[report.length - 1])],
+        [('0', 'M'), ('2', 'M'), ('0', 'm'), ('2', 'm')],
+      );
+    });
+
+    testWidgets('motion is reported once per cell, or pixel', (tester) async {
+      final output = await pumpMouseApp(tester);
+      final view = tester.state<TerminalViewState>(find.byType(TerminalView));
+      final terminal = view.widget.terminal..write('\x1b[?1003h');
+      final cell = view.renderTerminal.cellSize;
+      final corner = view.renderTerminal.localToGlobal(
+        view.renderTerminal.getOffset(const CellOffset(3, 2)),
+      );
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      Future<void> send(PointerEvent event) => tester.sendEventToBinding(event);
+
+      await send(pointer.hover(corner + const Offset(1, 1)));
+      await send(pointer.hover(corner + const Offset(2, 1)));
+      await send(pointer.hover(corner + const Offset(3, 2)));
+      expect(output, ['\x1b[<35;4;3M']);
+      output.clear();
+
+      await send(pointer.hover(corner + Offset(cell.width + 1, 1)));
+      expect(output, ['\x1b[<35;5;3M']);
+      output.clear();
+
+      await send(pointer.down(corner + Offset(cell.width + 2, 1)));
+      await send(pointer.move(corner + Offset(cell.width + 3, 1)));
+      await send(pointer.move(corner + const Offset(1, 1)));
+      await send(pointer.up());
+      expect(output, ['\x1b[<0;5;3M', '\x1b[<32;4;3M', '\x1b[<0;4;3m']);
+      output.clear();
+
+      terminal.write('\x1b[?1016h');
+      await send(pointer.hover(corner + const Offset(2, 1)));
+      await send(pointer.hover(corner + const Offset(3, 1)));
+      await send(pointer.hover(corner + const Offset(3.2, 1)));
+      expect(output, hasLength(2));
+      await tester.pumpAndSettle();
+    });
+
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      testWidgets(
+          'swapping the terminal releases a ${kind.name} press in the '
+          'old one only', (tester) async {
+        final outputA = <String>[];
+        final outputB = <String>[];
+        final terminalA = Terminal(onOutput: outputA.add);
+        final terminalB = Terminal(onOutput: outputB.add);
+        Widget view(Terminal terminal) =>
+            MaterialApp(home: TerminalView(terminal));
+        for (final terminal in [terminalA, terminalB]) {
+          terminal.write('\x1b[?1000h\x1b[?1006h');
+        }
+
+        await tester.pumpWidget(view(terminalA));
+        final gesture = await tester.startGesture(
+          viewPoint(tester, const Offset(200, 150)),
+          kind: kind,
+        );
+        await tester.pump(kPressTimeout + const Duration(milliseconds: 50));
+        await tester.pumpWidget(view(terminalB));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(outputA, hasLength(2));
+        expect(isLeftPress(outputA[0]), isTrue);
+        expect(isLeftRelease(outputA[1]), isTrue);
+        expect(outputB, isEmpty);
+      });
+    }
 
     testWidgets('a held mouse drag reports press, drag and one release', (
       tester,

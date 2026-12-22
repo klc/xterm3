@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:xterm3/src/core/buffer/cell_offset.dart';
 import 'package:xterm3/src/core/color_scheme.dart';
 import 'package:xterm3/src/core/input/event.dart';
@@ -282,6 +282,10 @@ class TerminalViewState extends State<TerminalView> {
 
   var _hyperlinkModifierPressed = false;
 
+  /// Keys whose press the terminal received. Only their release is sent: a
+  /// shortcut's release would reach the application without its press.
+  final _keysSentToTerminal = <PhysicalKeyboardKey>{};
+
   /// Whether the touch press under way focuses the view once it ends as a tap.
   var _focusOnTapUp = false;
 
@@ -331,6 +335,11 @@ class TerminalViewState extends State<TerminalView> {
   @override
   void didUpdateWidget(TerminalView oldWidget) {
     if (oldWidget.terminal != widget.terminal) {
+      // The text edit still has the callbacks of the old terminal here, so
+      // what was composed for it does not end up in the new one.
+      commitComposing();
+      _composingText = null;
+      _keysSentToTerminal.clear();
       _removeColorQuery(oldWidget.terminal);
       _removeColorSchemeQuery(oldWidget.terminal);
       _removeClipboardHandlers(oldWidget.terminal);
@@ -339,6 +348,10 @@ class TerminalViewState extends State<TerminalView> {
       _installClipboardHandlers(widget.terminal);
       if (_reportedFocus) oldWidget.terminal.focusInput(false);
       _reportedFocus = widget.terminal.focused;
+    }
+    if (oldWidget.deleteDetection != widget.deleteDetection) {
+      // Before the text edit measures the composition by the new sentinel.
+      commitComposing();
     }
     if (oldWidget.focusNode != widget.focusNode) {
       _focusNode.removeListener(_reportFocusChange);
@@ -469,6 +482,8 @@ class TerminalViewState extends State<TerminalView> {
 
   @override
   Widget build(BuildContext context) {
+    final terminal = widget.terminal;
+
     Widget child = Scrollable(
       key: _scrollableKey,
       controller: _scrollController,
@@ -523,10 +538,10 @@ class TerminalViewState extends State<TerminalView> {
         inputType: widget.keyboardType,
         keyboardAppearance: widget.keyboardAppearance,
         deleteDetection: widget.deleteDetection,
-        onInsert: _onInsert,
+        onInsert: (text) => _onInsert(terminal, text),
         onDelete: () {
           _scrollToBottom();
-          widget.terminal.keyInput(TerminalKey.backspace);
+          terminal.keyInput(TerminalKey.backspace);
         },
         onComposing: _onComposing,
         onAction: (action) {
@@ -534,14 +549,14 @@ class TerminalViewState extends State<TerminalView> {
           // Android sends TextInputAction.newline when the user presses the virtual keyboard's enter key.
           if (action == TextInputAction.done ||
               action == TextInputAction.newline) {
-            widget.terminal.keyInput(TerminalKey.enter);
+            terminal.keyInput(TerminalKey.enter);
           }
         },
         onKeyEvent: _handleKeyEvent,
         readOnly: widget.readOnly,
         child: child,
       );
-    } else if (!widget.readOnly) {
+    } else {
       // Only listen for key input from a hardware keyboard.
       child = CustomKeyboardListener(
         child: child,
@@ -762,11 +777,11 @@ class TerminalViewState extends State<TerminalView> {
 
   void _onTapDown(TapDownDetails details) {
     _focusOnTapUp = false;
-    if (_controller.selection != null) {
-      _controller.clearSelection();
-    } else if (details.kind == PointerDeviceKind.mouse) {
+    final hadSelection = _controller.selection != null;
+    if (hadSelection) _controller.clearSelection();
+    if (details.kind == PointerDeviceKind.mouse) {
       _focusForInput();
-    } else {
+    } else if (!hadSelection) {
       // A touch press may still become a long press or a scroll. Bringing up
       // the keyboard now would resize and scroll the view under the finger
       // before they resolve, so it waits for the tap to complete.
@@ -796,7 +811,7 @@ class TerminalViewState extends State<TerminalView> {
     return _customTextEditKey.currentState?.hasInputConnection == true;
   }
 
-  void _onInsert(String text) {
+  void _onInsert(Terminal terminal, String text) {
     if (isKittyModifierKeyCharacter(text)) {
       return;
     }
@@ -806,9 +821,9 @@ class TerminalViewState extends State<TerminalView> {
       // a clipboard commitText) arrives here too, so text that is not safe to
       // type gets the bracketing and sanitizing of a paste.
       if (Terminal.isPasteSafe(text)) {
-        widget.terminal.textInput(text);
+        terminal.textInput(text);
       } else {
-        widget.terminal.paste(text);
+        terminal.paste(text);
       }
       _scrollToBottom();
       return;
@@ -818,10 +833,17 @@ class TerminalViewState extends State<TerminalView> {
     // On mobile platforms there is no guarantee that virtual keyboard will
     // generate hardware key events. So we need first try to send the key
     // as a hardware key event. If it fails, then we send it as a text input.
-    final consumed = widget.terminal.keyInput(key, text: text);
+    // A capital says Shift, which a keyboard protocol reports with the key and
+    // not in the text. "İ" is sent as itself: Shift+i would come back as "I".
+    final lowerCase = text.toLowerCase();
+    final consumed = terminal.keyInput(
+      key,
+      shift: lowerCase != text && lowerCase.toUpperCase() == text,
+      text: text,
+    );
 
     if (!consumed) {
-      widget.terminal.textInput(text);
+      terminal.textInput(text);
     }
 
     _scrollToBottom();
@@ -833,6 +855,11 @@ class TerminalViewState extends State<TerminalView> {
 
   KeyEventResult _handleKeyEvent(FocusNode focusNode, KeyEvent event) {
     _updateHyperlinkModifierState();
+
+    final pressWasSent = switch (event) {
+      KeyRepeatEvent() => _keysSentToTerminal.contains(event.physicalKey),
+      _ => _keysSentToTerminal.remove(event.physicalKey),
+    };
 
     final resultOverride = widget.onKeyEvent?.call(focusNode, event);
     if (resultOverride != null && resultOverride != KeyEventResult.ignored) {
@@ -855,6 +882,10 @@ class TerminalViewState extends State<TerminalView> {
     }
 
     if (widget.readOnly) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event is KeyUpEvent && !pressWasSent) {
       return KeyEventResult.ignored;
     }
 
@@ -893,7 +924,12 @@ class TerminalViewState extends State<TerminalView> {
     );
 
     if (handled) {
-      _scrollToBottom();
+      if (event is! KeyUpEvent) {
+        _keysSentToTerminal.add(event.physicalKey);
+        // A lone modifier is reported under some keyboard protocols, but it is
+        // not typing: it may be the start of a scroll or copy shortcut.
+        if (!modifierKeys.contains(event.logicalKey)) _scrollToBottom();
+      }
       return KeyEventResult.handled;
     }
 
@@ -1026,6 +1062,14 @@ class TerminalViewState extends State<TerminalView> {
   }
 
   void _scrollToBottom() {
+    // An open composition is sent when the view is swapped to another terminal
+    // or removed, while the framework builds and scroll listeners may not run.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      return;
+    }
+
     final position = _scrollableKey.currentState?.position;
     if (position != null) {
       position.jumpTo(position.maxScrollExtent);

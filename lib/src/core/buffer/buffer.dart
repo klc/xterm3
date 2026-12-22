@@ -417,7 +417,7 @@ class Buffer {
 
     final line = currentLine;
     if (terminal.insertMode) {
-      line.insertCells(_cursorX, cellWidth, terminal.cursor);
+      line.insertCells(_cursorX, cellWidth, terminal.cursor, _rightLimit);
     }
     if (!terminal.insertMode) {
       line.clearWideCellAt(_cursorX, terminal.cursor);
@@ -899,8 +899,6 @@ class Buffer {
     if (_cursorX == 0 && currentLine.isWrapped) {
       currentLine.isWrapped = false;
       moveCursor(viewWidth - 1, -1);
-    } else if (_cursorX == viewWidth) {
-      moveCursor(-2, 0);
     } else {
       moveCursor(-1, 0);
     }
@@ -1330,34 +1328,21 @@ class Buffer {
   /// changing the column position. If the active position is at the bottom
   /// margin, a scroll up is performed.
   void index() {
-    if (isInVerticalMargin) {
+    _cancelPendingWrap();
+    if (_cursorY == _marginBottom) {
+      // Outside the horizontal margins the cursor stays on the bottom one.
       if (!isInHorizontalMarginOrPendingWrap) return;
-      if (_cursorY == _marginBottom) {
-        // scrollUp() already pushes new lines onto the scrollback when the
-        // region starts at the top of the viewport; inserting a line here
-        // instead would leave a partial scroll region unscrolled and shift
-        // every row below the bottom margin down.
-        scrollUp(1);
-      } else {
-        // What moveCursorY(1) comes to here: inside the margins and above the
-        // bottom one, there is no limit to meet.
-        _cursorY++;
-      }
+      // scrollUp() already pushes new lines onto the scrollback when the
+      // region starts at the top of the viewport; inserting a line here
+      // instead would leave a partial scroll region unscrolled and shift
+      // every row below the bottom margin down.
+      scrollUp(1);
       return;
     }
 
-    // the cursor is not in the scrollable region
-    if (_cursorY >= viewHeight - 1) {
-      // we are at the bottom
-      if (isAltBuffer) {
-        scrollUp(1);
-      } else {
-        lines.push(_newScrolledLine());
-      }
-    } else {
-      // there're still lines so we simply move cursor down.
-      moveCursorY(1);
-    }
+    // Above the bottom margin there is a row below; below it the last row is
+    // the limit, and nothing scrolls.
+    if (_cursorY < viewHeight - 1) _cursorY++;
   }
 
   void lineFeed() {
@@ -1369,13 +1354,9 @@ class Buffer {
 
   /// https://terminalguide.namepad.de/seq/a_esc_cm/
   void reverseIndex() {
-    if (isInVerticalMargin) {
-      if (!isInHorizontalMarginOrPendingWrap) return;
-      if (_cursorY == _marginTop) {
-        scrollDown(1);
-      } else {
-        moveCursorY(-1);
-      }
+    _cancelPendingWrap();
+    if (_cursorY == _marginTop) {
+      if (isInHorizontalMarginOrPendingWrap) scrollDown(1);
     } else {
       moveCursorY(-1);
     }
@@ -1444,16 +1425,16 @@ class Buffer {
     if (count <= 0) return;
 
     final wrapMode = _cursorLeftWrapMode;
-    if (_isPendingWrap) {
-      _cursorX = _rightLimit - 1;
-      count -= 1;
-      if (count == 0) return;
-    }
+    final wasPendingWrap = _isPendingWrap;
+    _cancelPendingWrap();
 
     if (wrapMode == _CursorLeftWrapMode.none) {
       setCursorX(_cursorX - count);
       return;
     }
+
+    // With reverse wrap, leaving the pending wrap is the first step.
+    if (wasPendingWrap && --count == 0) return;
 
     final top = _marginTop;
     final bottom = _marginBottom;
@@ -1517,6 +1498,7 @@ class Buffer {
   }
 
   void moveCursorY(int offset) {
+    _cancelPendingWrap();
     final constrainedToMargins = terminal.originMode || isInVerticalMargin;
     final minimumY = switch (constrainedToMargins) {
       true => _marginTop,
@@ -1576,6 +1558,16 @@ class Buffer {
   }
 
   void clearSavedCursorHyperlink() {
+    _savedCursorStyle.hyperlinkId = 0;
+  }
+
+  /// Makes [restoreCursor] go home with the default style.
+  void resetSavedCursor() {
+    _savedCursorX = 0;
+    _savedCursorY = 0;
+    _savedPendingWrap = false;
+    _savedOriginMode = false;
+    _savedCursorStyle.reset();
     _savedCursorStyle.hyperlinkId = 0;
   }
 
@@ -1787,13 +1779,8 @@ class Buffer {
     _clearAll();
     _cursorX = 0;
     _cursorY = 0;
-    _savedCursorX = 0;
-    _savedCursorY = 0;
-    _savedPendingWrap = false;
-    _savedOriginMode = false;
-    _savedCursorStyle.reset();
-    _savedCursorStyle.hyperlinkId = 0;
-    _savedCharset.reset();
+    resetSavedCursor();
+    resetSavedCharset();
     resetVerticalMargins();
     resetHorizontalMargins();
   }

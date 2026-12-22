@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// Whether the embedder on this platform hands a key to the input method only
 /// when the framework left it unhandled.
@@ -18,7 +18,7 @@ bool get platformInputMethodNeedsUnhandledKeys =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
 class CustomTextEdit extends StatefulWidget {
-  CustomTextEdit({
+  const CustomTextEdit({
     super.key,
     required this.child,
     required this.onInsert,
@@ -30,16 +30,11 @@ class CustomTextEdit extends StatefulWidget {
     this.autofocus = false,
     this.readOnly = false,
     // this.initEditingState = TextEditingValue.empty,
-    int? viewId,
     this.inputType = TextInputType.text,
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
-  }) : viewId = viewId ?? PlatformDispatcher.instance.implicitView?.viewId {
-    if (this.viewId == null) {
-      throw Exception('Cannot open input connection without a valid viewId.');
-    }
-  }
+  });
 
   final Widget child;
 
@@ -67,14 +62,16 @@ class CustomTextEdit extends StatefulWidget {
 
   final bool deleteDetection;
 
-  final int? viewId;
-
   @override
   CustomTextEditState createState() => CustomTextEditState();
 }
 
 class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   TextInputConnection? _connection;
+
+  /// Where the view last drew the caret, for a connection opened later.
+  Rect? _editableRect;
+  Rect? _caretRect;
 
   /// Text synchronously written when an IME action arrived with an active
   /// composing range. Android may subsequently send the same text as a
@@ -144,6 +141,13 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (widget.focusNode != oldWidget.focusNode) {
       oldWidget.focusNode.removeListener(_onFocusChange);
       widget.focusNode.addListener(_onFocusChange);
+      // The old node loses its focus unheard.
+      if (!widget.focusNode.hasFocus) _closeInputConnectionIfNeeded();
+    }
+
+    if (widget.deleteDetection != oldWidget.deleteDetection) {
+      // The platform text still has, or lacks, the other mode's sentinel.
+      _resetEditingState();
     }
 
     if (!_shouldCreateInputConnection) {
@@ -158,8 +162,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void dispose() {
     widget.focusNode.removeListener(_onFocusChange);
-    // What the user saw on screen as typed must not be lost with the view.
-    _flushHeld();
     _closeInputConnectionIfNeeded();
     super.dispose();
   }
@@ -213,7 +215,15 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void setEditableRect(Rect rect, Rect caretRect) {
-    if (!hasInputConnection) {
+    _editableRect = rect;
+    _caretRect = caretRect;
+    _sendEditableRect();
+  }
+
+  void _sendEditableRect() {
+    final rect = _editableRect;
+    final caretRect = _caretRect;
+    if (!hasInputConnection || rect == null || caretRect == null) {
       return;
     }
 
@@ -231,11 +241,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
     final desktop = _desktopMode;
-    if (desktop && !hasInputConnection) {
-      // No input method to hand keys to; nothing typed may be left waiting.
-      _flushHeld();
-      _currentEditingState = _initEditingState;
-    }
+    // No input method to hand keys to; nothing typed may be left waiting.
+    if (!hasInputConnection) _endEditing();
 
     if (!_currentEditingState.composing.isCollapsed) {
       return KeyEventResult.skipRemainingHandlers;
@@ -270,7 +277,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   _HeldKeyRoute _routeWhileHolding(KeyEvent event) {
     if (event is KeyUpEvent) return _HeldKeyRoute.neutral;
     final key = event.logicalKey;
-    if (_modifierKeys.contains(key)) return _HeldKeyRoute.neutral;
+    if (modifierKeys.contains(key)) return _HeldKeyRoute.neutral;
 
     // A chord is the terminal's, whatever key it is on.
     final keyboard = HardwareKeyboard.instance;
@@ -307,8 +314,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (hasInputConnection) {
       _connection!.show();
     } else {
+      _endEditing();
+
       final config = TextInputConfiguration(
-        viewId: widget.viewId,
+        viewId: View.of(context).viewId,
         inputType: widget.inputType,
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,
@@ -321,24 +330,29 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
       _connection!.show();
 
-      // setEditableRect(Rect.zero, Rect.zero);
-
-      _forgetDesktopState();
-      _currentEditingState = _initEditingState;
       _connection!.setEditingState(_initEditingState);
+
+      // The view reports the caret only when it moves.
+      _sendEditableRect();
     }
   }
 
   void _closeInputConnectionIfNeeded() {
-    if (_connection != null && _connection!.attached) {
-      _flushHeld();
-      _connection!.close();
-      _connection = null;
-    }
-    _forgetDesktopState();
-    if (_desktopMode) {
-      _currentEditingState = _initEditingState;
-    }
+    if (hasInputConnection) _connection!.close();
+    _endEditing();
+  }
+
+  /// Leaves nothing behind of an input connection that is gone.
+  ///
+  /// What the user saw on screen as typed must not be lost with it, so a
+  /// composition the input method had not committed yet is sent.
+  void _endEditing() {
+    _connection = null;
+    _commitComposingTextForAction();
+    // The input method can no longer echo the commit or insert a newline.
+    _actionCommittedText = null;
+    _newlineActionPending = false;
+    _resetEditingState();
   }
 
   TextEditingValue get _initEditingState => widget.deleteDetection
@@ -692,12 +706,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
   }
 
-  void _forgetDesktopState() {
-    _sent = '';
-    _held = '';
-    _resetPending = false;
-  }
-
   static bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
 
   /// Hangul syllables and the conjoining and compatibility jamo.
@@ -772,7 +780,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     } else {
       textDelta = _textDelta(_currentEditingState);
     }
-    widget.onComposing(null);
+    _clearPreview();
 
     if (textDelta.isNotEmpty) {
       if (!_desktopMode) widget.onInsert(textDelta);
@@ -790,7 +798,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _sent = '';
     _held = '';
     _resetPending = false;
-    _connection?.setEditingState(_initEditingState);
+    if (hasInputConnection) _connection!.setEditingState(_initEditingState);
   }
 
   @override
@@ -805,8 +813,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void connectionClosed() {
-    _flushHeld();
-    _forgetDesktopState();
+    if (hasInputConnection) _connection!.connectionClosedReceived();
+    _endEditing();
   }
 
   @override
@@ -842,7 +850,8 @@ enum _HeldKeyRoute {
   neutral,
 }
 
-final _modifierKeys = <LogicalKeyboardKey>{
+/// The keys that type nothing on their own.
+final modifierKeys = <LogicalKeyboardKey>{
   LogicalKeyboardKey.shiftLeft,
   LogicalKeyboardKey.shiftRight,
   LogicalKeyboardKey.controlLeft,

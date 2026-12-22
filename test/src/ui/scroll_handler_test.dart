@@ -353,6 +353,141 @@ void main() {
     );
   });
 
+  group('TerminalScrollGestureHandler does not send old scrolling again', () {
+    // Scrolls 200 lines of 20 pixels, runs [change], then scrolls [delta]
+    // pixels and returns how many wheel events that one scroll sent.
+    Future<int> eventsAfter(
+      WidgetTester tester,
+      Terminal terminal, {
+      required Future<void> Function() change,
+      required double delta,
+      required List<TerminalMouseButton> calls,
+    }) async {
+      Future<void> scroll(double dy) async {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            position: tester.getCenter(find.byKey(_childKey)),
+            scrollDelta: Offset(0, dy),
+          ),
+        );
+        await tester.pump();
+      }
+
+      for (var i = 0; i < 40; i++) {
+        await scroll(100);
+      }
+      expect(calls, hasLength(200));
+      await change();
+      calls.clear();
+      await scroll(delta);
+      return calls.length;
+    }
+
+    testWidgets('when the line height changes', (tester) async {
+      final calls = <TerminalMouseButton>[];
+      final terminal = Terminal()..write('\x1b[?1000h');
+      final controller = TerminalController();
+      Widget view(double lineHeight) => harness(
+            terminal: terminal,
+            controller: controller,
+            lineHeight: lineHeight,
+            sendMouseEvent: (button, state, offset, {required modifiers}) {
+              calls.add(button);
+              return true;
+            },
+          );
+      await tester.pumpWidget(view(20));
+
+      expect(
+        await eventsAfter(
+          tester,
+          terminal,
+          change: () => tester.pumpWidget(view(10)),
+          delta: 10,
+          calls: calls,
+        ),
+        1,
+      );
+      controller.dispose();
+    });
+
+    testWidgets('when an application leaves and another enters in one frame',
+        (tester) async {
+      final calls = <TerminalMouseButton>[];
+      final terminal = Terminal()..write('\x1b[?1000h');
+      final controller = TerminalController();
+      await tester.pumpWidget(harness(
+        terminal: terminal,
+        controller: controller,
+        sendMouseEvent: (button, state, offset, {required modifiers}) {
+          calls.add(button);
+          return true;
+        },
+      ));
+
+      expect(
+        await eventsAfter(
+          tester,
+          terminal,
+          change: () async {
+            terminal.write('\x1b[?1000l');
+            terminal.write('\x1b[?1000h');
+            await tester.pump();
+          },
+          delta: 20,
+          calls: calls,
+        ),
+        1,
+      );
+
+      // And with frames in between, where the scroll view does start over.
+      terminal.write('\x1b[?1000l');
+      await tester.pump();
+      terminal.write('\x1b[?1000h');
+      await tester.pump();
+      calls.clear();
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byKey(_childKey)),
+          scrollDelta: const Offset(0, 20),
+        ),
+      );
+      await tester.pump();
+      expect(calls, hasLength(1));
+      controller.dispose();
+    });
+
+    testWidgets('when page storage holds the scrollback offset',
+        (tester) async {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add, maxLines: 10000);
+      await tester.pumpWidget(MaterialApp(
+        home: TerminalView(terminal, key: const PageStorageKey('tab')),
+      ));
+      terminal.write('line\r\n' * 2000);
+      await tester.pump();
+      final scrollback = tester
+          .state<TerminalViewState>(find.byType(TerminalView))
+          .scrollableState!
+          .position;
+      // Saved when a scroll ends.
+      scrollback.jumpTo(scrollback.maxScrollExtent - 40);
+      await tester.pump();
+
+      terminal.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+      await tester.pump();
+      output.clear();
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(TerminalView)),
+          scrollDelta: const Offset(0, 24),
+        ),
+      );
+      await tester.pump();
+      expect('\x1b[<65;'.allMatches(output.join()), hasLength(1));
+    });
+  });
+
   group('TerminalScrollGestureHandler horizontal scroll reporting', () {
     testWidgets(
       'reports one wheel event per full cell width, direction matching '

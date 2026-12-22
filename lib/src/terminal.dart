@@ -93,6 +93,7 @@ class Terminal
   void Function(String name, String value)? onUserVariableChange;
 
   /// Resolves an iTerm2 session variable for OSC 1337 ReportVariable queries.
+  /// Names derived from the title are reported empty unless this answers them.
   String? Function(String name)? onITerm2VariableQuery;
 
   /// Called when the application sets the iTerm2 badge format.
@@ -268,6 +269,7 @@ class Terminal
     this.reflowEnabled = true,
     this.wordSeparators,
     this.allowRemoteResize = false,
+    this.allowChecksumReport = false,
   });
 
   late final _parser = EscapeParser(this);
@@ -332,6 +334,10 @@ class Terminal
 
   final _semanticPrompt = _SemanticPromptTracker();
   final Queue<CellAnchor> _semanticPromptAnchors = Queue<CellAnchor>();
+
+  /// Count of `getSemanticContent` cell inspections spent validating prompt
+  /// anchors. Exposed via [debugSemanticPromptScanCells] for tests only.
+  int _semanticPromptScanCellsForTesting = 0;
 
   int _nextHyperlinkId = 1;
 
@@ -451,11 +457,17 @@ class Terminal
 
   Timer? _synchronizedUpdateTimer;
 
+  /// Whether the current [write] ended a synchronized update.
+  bool _synchronizedUpdateEnded = false;
+
   final _savedDecModes = <int, bool>{};
 
-  String? _title;
+  /// The XTSAVE slots of the mouse modes. The modes of each kind exclude each
+  /// other, so all of them save and restore one value, as in xterm.
+  MouseMode? _savedMouseMode;
+  MouseReportMode? _savedMouseReportMode;
 
-  String? _iconTitle;
+  String? _title;
 
   final _titleStack = <String?>[];
 
@@ -598,6 +610,14 @@ class Terminal
   /// rows.
   bool allowRemoteResize;
 
+  /// Whether the application may ask for the checksum of a screen rectangle
+  /// (DECRQCRA, `CSI Pid ; Pp ; Pt ; Pl ; Pb ; Pr * y`). false by default,
+  /// matching `GetChecksum` in xterm's `disallowedWindowOps`: asked for one
+  /// cell at a time, checksums read back whatever is on the screen, so any
+  /// text that reaches the terminal could collect it. Such requests get no
+  /// reply.
+  bool allowChecksumReport;
+
   /// Writes [bytes], UTF-8 output from the underlying program, to the
   /// terminal: [write] with the bytes decoded.
   ///
@@ -623,12 +643,16 @@ class Terminal
     if (_isDisposed) return;
     assert(!_writing, 'Terminal.write() is not reentrant');
     _writing = true;
+    _synchronizedUpdateEnded = false;
     try {
       _parser.write(data);
     } finally {
       _writing = false;
     }
-    if (_modes._synchronizedUpdateMode) return;
+    // A write that ends one update and begins the next still finished a frame.
+    // Waiting for a write that leaves no update open would show nothing while
+    // an application animates faster than its output is read.
+    if (_modes._synchronizedUpdateMode && !_synchronizedUpdateEnded) return;
     notifyListeners();
   }
 
@@ -733,8 +757,7 @@ class Terminal
 
     if (alt && platform != TerminalTargetPlatform.macos) {
       if (charCode >= Ascii.a && charCode <= Ascii.z) {
-        final code = charCode - Ascii.a + 65;
-        final input = [0x1b, code];
+        final input = [0x1b, charCode];
         onOutput?.call(String.fromCharCodes(input));
         return true;
       }
@@ -880,9 +903,7 @@ class Terminal
       _tabStops.reset();
     }
 
-    if (buffer == _altBuffer) {
-      buffer.clearScrollback();
-    }
+    _altBuffer.clearScrollback();
 
     _altBuffer.resetVerticalMargins();
     _mainBuffer.resetVerticalMargins();
@@ -990,7 +1011,8 @@ class Terminal
     if (line.getCodePoint(column) != 0) return;
     if (column > 0 && line.getWidth(column - 1) == 2) return;
 
-    line.setCell(column, Ascii.HT, 1, _cursorStyle);
+    // A tab only moves the cursor, so the cell keeps its colors and attributes.
+    line.setContent(column, Ascii.HT | (1 << CellContent.widthShift));
   }
 
   @override
@@ -1070,10 +1092,13 @@ class Terminal
     _cursorStyle.semanticAttrs = 0;
     _modes.reset();
     _savedDecModes.clear();
+    _savedMouseMode = null;
+    _savedMouseReportMode = null;
+    _settings.attributeChangeExtentRectangular = false;
+    _settings.titleModes.clear();
     _assignedColors.clear();
     _resetColorOverrides();
     _title = null;
-    _iconTitle = null;
     _clipboardCapture.reset();
     _titleStack.clear();
     _hyperlinks.clear();
@@ -1109,11 +1134,13 @@ class Terminal
     _cursorStyle.hyperlinkId = 0;
     _cursorStyle.semanticAttrs = 0;
     _modes.softReset();
-    _tabStops.reset();
     _charset.reset();
+    _buffer.resetSavedCursor();
     _buffer.resetSavedCharset();
-    _buffer.resetVerticalMargins();
-    _buffer.resetHorizontalMargins();
+    for (final buffer in [_mainBuffer, _altBuffer]) {
+      buffer.resetVerticalMargins();
+      buffer.resetHorizontalMargins();
+    }
   }
 
   @override
@@ -1199,7 +1226,12 @@ class Terminal
 
   @override
   void setCursorX(int x) {
-    _buffer.setCursorX(_modes._originMode ? x + _buffer.marginLeft : x);
+    // setCursor treats y as relative to the top margin in origin mode, and
+    // outside of it lets x leave the left and right margins.
+    final y = _modes._originMode
+        ? _buffer.cursorY - _buffer.marginTop
+        : _buffer.cursorY;
+    _buffer.setCursor(x, y);
   }
 
   @override
@@ -1359,7 +1391,7 @@ class Terminal
     int? bottom,
     int? right,
   ) {
-    if (page != 1) return;
+    if (!allowChecksumReport || page != 1) return;
     final checksum = _rectChecksum(
       top ?? 1,
       left ?? 1,
@@ -1480,7 +1512,7 @@ class Terminal
 
   @override
   void setMargins(int top, [int? bottom]) {
-    final effectiveBottom = bottom ?? viewHeight - 1;
+    final effectiveBottom = min(bottom ?? viewHeight - 1, viewHeight - 1);
     if (top >= effectiveBottom) return;
     _buffer.setVerticalMargins(top, effectiveBottom);
     _buffer.setCursor(0, 0);
@@ -1490,7 +1522,7 @@ class Terminal
   void setLeftRightMargins(int left, [int? right]) {
     if (!_modes._leftRightMarginMode) return;
 
-    final effectiveRight = right ?? viewWidth - 1;
+    final effectiveRight = min(right ?? viewWidth - 1, viewWidth - 1);
     if (left >= effectiveRight) return;
 
     _buffer.setHorizontalMargins(left, effectiveRight);
@@ -2029,9 +2061,6 @@ class Terminal
   @override
   void setEnableColumnMode(bool enabled) {
     _modes._enableColumnMode = enabled;
-    if (!enabled) return;
-
-    _buffer.resetViewport();
   }
 
   @override
@@ -2174,6 +2203,9 @@ class Terminal
   @override
   void setSynchronizedUpdateMode(bool enabled) {
     _synchronizedUpdateTimer?.cancel();
+    if (!enabled && _modes._synchronizedUpdateMode) {
+      _synchronizedUpdateEnded = true;
+    }
     _modes._synchronizedUpdateMode = enabled;
     if (!enabled) return;
 
@@ -2263,6 +2295,15 @@ class Terminal
 
   @override
   void saveDecMode(int mode) {
+    switch (mode) {
+      case 9 || 1000 || 1002 || 1003:
+        _savedMouseMode = _modes._mouseMode;
+        return;
+      case 1005 || 1006 || 1015 || 1016:
+        _savedMouseReportMode = _modes._mouseReportMode;
+        return;
+    }
+
     final state = _decModeEnabled(mode);
     if (state == null) return;
 
@@ -2271,6 +2312,15 @@ class Terminal
 
   @override
   void restoreDecMode(int mode) {
+    switch (mode) {
+      case 9 || 1000 || 1002 || 1003:
+        if (_savedMouseMode case final saved?) setMouseMode(saved);
+        return;
+      case 1005 || 1006 || 1015 || 1016:
+        if (_savedMouseReportMode case final saved?) setMouseReportMode(saved);
+        return;
+    }
+
     final state = _savedDecModes[mode];
     if (state == null) return;
 
@@ -2285,7 +2335,6 @@ class Terminal
       6 => _modes._originMode,
       7 => _modes._autoWrapMode,
       8 => _modes._autoRepeatMode,
-      9 => _modes._mouseMode == MouseMode.clickOnly,
       12 || 13 => _modes._cursorBlinkMode,
       25 => _modes._cursorVisibleMode,
       40 => _modes._enableColumnMode,
@@ -2294,15 +2343,8 @@ class Terminal
       66 => _modes._appKeypadMode,
       67 => _modes._backarrowKeyMode,
       69 => _modes._leftRightMarginMode,
-      1000 => _modes._mouseMode == MouseMode.upDownScroll,
-      1002 => _modes._mouseMode == MouseMode.upDownScrollDrag,
-      1003 => _modes._mouseMode == MouseMode.upDownScrollMove,
       1004 => _modes._reportFocusMode,
-      1005 => _modes._mouseReportMode == MouseReportMode.utf,
-      1006 => _modes._mouseReportMode == MouseReportMode.sgr,
       1007 => _modes._altBufferMouseScrollMode,
-      1015 => _modes._mouseReportMode == MouseReportMode.urxvt,
-      1016 => _modes._mouseReportMode == MouseReportMode.sgrPixels,
       1035 => _modes._ignoreKeypadWithNumLockMode,
       1036 => _modes._altEscPrefixMode,
       1039 => _modes._altSendsEscapeMode,
@@ -2330,11 +2372,6 @@ class Terminal
         return setAutoWrapMode(enabled);
       case 8:
         return setAutoRepeatMode(enabled);
-      case 9:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.clickOnly,
-          false => MouseMode.none,
-        });
       case 12:
       case 13:
         return setCursorBlinkMode(enabled);
@@ -2357,45 +2394,10 @@ class Terminal
         return setBackarrowKeyMode(enabled);
       case 69:
         return setLeftRightMarginMode(enabled);
-      case 1000:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScroll,
-          false => MouseMode.none,
-        });
-      case 1002:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScrollDrag,
-          false => MouseMode.none,
-        });
-      case 1003:
-        return setMouseMode(switch (enabled) {
-          true => MouseMode.upDownScrollMove,
-          false => MouseMode.none,
-        });
       case 1004:
         return setReportFocusMode(enabled);
-      case 1005:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.utf,
-          false => MouseReportMode.normal,
-        });
-      case 1006:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.sgr,
-          false => MouseReportMode.normal,
-        });
       case 1007:
         return setAltBufferMouseScrollMode(enabled);
-      case 1015:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.urxvt,
-          false => MouseReportMode.normal,
-        });
-      case 1016:
-        return setMouseReportMode(switch (enabled) {
-          true => MouseReportMode.sgrPixels,
-          false => MouseReportMode.normal,
-        });
       case 1035:
         return setIgnoreKeypadWithNumLockMode(enabled);
       case 1036:
@@ -2479,7 +2481,8 @@ class Terminal
     _modes._leftRightMarginMode = enabled;
     if (enabled) return;
 
-    _buffer.resetHorizontalMargins();
+    _mainBuffer.resetHorizontalMargins();
+    _altBuffer.resetHorizontalMargins();
   }
 
   /* OSC */
@@ -2492,7 +2495,6 @@ class Terminal
 
   @override
   void setIconName(String name) {
-    _iconTitle = name;
     onIconChange?.call(name);
   }
 
@@ -2562,9 +2564,15 @@ class Terminal
     return switch (name) {
       'columns' => viewWidth.toString(),
       'rows' => viewHeight.toString(),
-      'terminalIconName' => _iconTitle ?? '',
-      'terminalWindowName' => _title ?? '',
-      'autoName' || 'name' || 'presentationName' => _title ?? '',
+      // These hold a title the application set itself, so answering with it
+      // would let printed text type into the program's input. xterm refuses
+      // title reports for the same reason; [onITerm2VariableQuery] may answer.
+      'terminalIconName' ||
+      'terminalWindowName' ||
+      'autoName' ||
+      'name' ||
+      'presentationName' =>
+        '',
       _ => null,
     };
   }
@@ -3208,22 +3216,40 @@ class Terminal
     onSemanticPrompt?.call(state);
   }
 
+  /// The number of cell inspections spent validating prompt anchors so far.
+  /// Exposed only so a test can assert this stays linear in the number of
+  /// prompts; not part of the public API surface.
+  @visibleForTesting
+  int get debugSemanticPromptScanCells => _semanticPromptScanCellsForTesting;
+
   void _recordSemanticPromptAnchor() {
     if (!identical(_buffer, _mainBuffer)) return;
-    _pruneSemanticPromptAnchors();
 
-    final last = switch (_semanticPromptAnchors.isEmpty) {
-      true => null,
-      false => _semanticPromptAnchors.last,
-    };
-    if (last != null &&
-        _isValidSemanticPromptAnchor(last) &&
-        last.y == _mainBuffer.absoluteCursorY) {
+    // Only the ends are checked for every prompt: validating the whole queue
+    // here would make a stream of prompts quadratic. The front lets go of
+    // evicted lines, the back is what the duplicate check compares against.
+    while (_semanticPromptAnchors.isNotEmpty &&
+        !_isValidSemanticPromptAnchor(_semanticPromptAnchors.first)) {
+      _semanticPromptAnchors.removeFirst().dispose();
+    }
+    while (_semanticPromptAnchors.isNotEmpty &&
+        !_isValidSemanticPromptAnchor(_semanticPromptAnchors.last)) {
+      _semanticPromptAnchors.removeLast().dispose();
+    }
+    if (_semanticPromptAnchors.isNotEmpty &&
+        _semanticPromptAnchors.last.y == _mainBuffer.absoluteCursorY) {
       return;
     }
 
-    while (_semanticPromptAnchors.length >= _mainBuffer.lines.maxLength) {
-      _semanticPromptAnchors.removeFirst().dispose();
+    // Stale anchors in the middle may take up to one more capacity, so a full
+    // prune runs at most once per `maxLength` prompts and cannot leave the
+    // cap evicting live anchors in their place.
+    final maxLength = _mainBuffer.lines.maxLength;
+    if (_semanticPromptAnchors.length >= maxLength * 2) {
+      _pruneSemanticPromptAnchors();
+      while (_semanticPromptAnchors.length >= maxLength) {
+        _semanticPromptAnchors.removeFirst().dispose();
+      }
     }
     _mainBuffer.currentLine.setSemanticContent(
       _mainBuffer.cursorX,
@@ -3264,6 +3290,7 @@ class Terminal
     final line = anchor.line;
     if (line == null) return false;
     for (var column = 0; column < line.length; column++) {
+      _semanticPromptScanCellsForTesting++;
       if (line.getSemanticContent(column) == CellAttr.semanticPrompt) {
         return true;
       }

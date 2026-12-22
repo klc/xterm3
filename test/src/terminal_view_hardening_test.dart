@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +73,33 @@ void main() {
     });
   });
 
+  testWidgets('a paste survives the view being removed while it reads', (
+    tester,
+  ) async {
+    final clipboard = Completer<Object?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    final out = <String>[];
+    await pumpView(tester, Terminal(onOutput: out.add));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpWidget(const SizedBox());
+    clipboard.complete({'text': 'ls'});
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(out, ['ls']);
+  });
+
   group('readOnly', () {
     testWidgets('hardware keys do not reach the terminal', (tester) async {
       final out = <String>[];
@@ -113,6 +142,37 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
 
       expect(controller.selection, isNotNull);
+    });
+
+    testWidgets('shortcuts work and keys do not in hardwareKeyboardOnly mode', (
+      tester,
+    ) async {
+      final out = <String>[];
+      final terminal = Terminal(onOutput: out.add)..write('hello');
+      final controller = TerminalController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: TerminalView(
+          terminal,
+          controller: controller,
+          autofocus: true,
+          readOnly: true,
+          hardwareKeyboardOnly: true,
+        ),
+      ));
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(out, isEmpty);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(controller.selection, isNotNull);
+      expect(out, isEmpty);
     });
 
     testWidgets('paste still works when not read-only', (tester) async {

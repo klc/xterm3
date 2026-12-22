@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:zmodem/zmodem.dart';
@@ -45,6 +46,9 @@ final _zmodemSenderInit = '**\x18B0000000'.codeUnits;
 
 final _zmodemReceiverInit = '**\x18B0100000'.codeUnits;
 
+/// Cancels the session on the remote side, which looks for five CANs in a row.
+final _zmodemAbort = Uint8List.fromList(List.filled(8, 0x18));
+
 class ZModemMux {
   /// Data from the underlying data channel.
   final Stream<Uint8List> stdout;
@@ -77,7 +81,7 @@ class ZModemMux {
       )
     ..stream
         .transform(Utf8Decoder(allowMalformed: true))
-        .listen(onTerminalInput);
+        .listen((text) => onTerminalInput?.call(text));
 
   /// Current ZModem session. If null, no session is active.
   ZModemCore? _session;
@@ -89,12 +93,35 @@ class ZModemMux {
   /// Offers to send to the remote peer. If null, no offers are being sent.
   Iterator<ZModemOffer>? _fileOffers;
 
-  /// Writes terminal output to the underlying connection. [input] may be
-  /// buffered if a ZModem session is active.
+  /// The data bound to [stdin] while sending a file. If null, no file is being
+  /// sent. [stdin] takes nothing else until this is closed.
+  StreamController<Uint8List>? _sendSink;
+
+  /// Writes terminal output to the underlying connection. [input] is dropped
+  /// while a ZModem session is active, except for Ctrl+C, which calls [cancel].
   void terminalWrite(String input) {
-    if (_session == null) {
+    if (_session != null && input == '\x03') {
+      cancel();
+      return;
+    }
+    if (_session == null && _sendSink == null) {
       stdin.add(utf8.encode(input));
     }
+  }
+
+  /// Cancels the active ZModem session, if any, and returns the connection to
+  /// the terminal. The stream of a file being received ends where it was.
+  ///
+  /// Also the way out of a session that no ZModem program is behind: printing
+  /// a file that contains the start sequence is enough to begin one.
+  void cancel() {
+    if (_session == null) return;
+    _session = null;
+    if (_sendSink == null) {
+      stdin.add(_zmodemAbort);
+    }
+    _abortSending();
+    _reset();
   }
 
   /// This is the entry point of multiplexing, dispatching data to ZModem or
@@ -112,14 +139,36 @@ class ZModemMux {
     _terminalSink.add(chunk);
   }
 
+  /// The end of the last chunk, from the first byte a ZModem start sequence
+  /// could begin at. The terminal already has these bytes: holding them back
+  /// would delay a `*` until more output arrives.
+  Uint8List _stdoutTail = Uint8List(0);
+
   /// Detects a ZModem session in [chunk] and starts it if found. Returns true
   /// if a session was started.
   bool _detectZModem(Uint8List chunk) {
+    final shown = _stdoutTail.length;
+    if (shown > 0) {
+      chunk = (BytesBuilder(copy: false)
+            ..add(_stdoutTail)
+            ..add(chunk))
+          .takeBytes();
+    }
     final index = chunk.listIndexOf(_zmodemSenderInit) ??
         chunk.listIndexOf(_zmodemReceiverInit);
 
+    final tail = chunk.indexOf(
+      _zmodemSenderInit.first,
+      max(0, chunk.length - _zmodemSenderInit.length + 1),
+    );
+    _stdoutTail = index != null || tail < 0
+        ? Uint8List(0)
+        : Uint8List.fromList(Uint8List.sublistView(chunk, tail));
+
     if (index != null) {
-      _terminalSink.add(Uint8List.sublistView(chunk, 0, index));
+      if (index > shown) {
+        _terminalSink.add(Uint8List.sublistView(chunk, shown, index));
+      }
 
       _session = ZModemCore(
         onPlainText: (text) {
@@ -135,8 +184,9 @@ class ZModemMux {
   }
 
   void _handleZModem(Uint8List chunk) async {
+    final session = _session!;
     try {
-      for (final event in _session!.receive(chunk)) {
+      for (final event in session.receive(chunk)) {
         /// remote is sz
         if (event is ZFileOfferedEvent) {
           _handleZFileOfferedEvent(event);
@@ -157,6 +207,9 @@ class ZModemMux {
           _handleFileSkippedEvent(event);
         }
 
+        // Cancelled while the event was being handled.
+        if (_session != session && !session.isFinished) return;
+
         _flush();
       }
 
@@ -167,6 +220,7 @@ class ZModemMux {
       // swallowing them.
       _session = null;
       _terminalSink.add(chunk);
+      _abortSending();
       await _reset();
     }
   }
@@ -196,28 +250,54 @@ class ZModemMux {
   }
 
   Future<void> _handleFileRequestEvent(ZReadyToSendEvent event) async {
-    _fileOffers ??= (await onFileRequest?.call())?.iterator;
+    final session = _session;
+    final offers = _fileOffers ?? (await onFileRequest?.call())?.iterator;
+    if (_session != session) return;
 
+    _fileOffers = offers;
     _moveToNextOffer();
   }
 
   Future<void> _handleFileAcceptedEvent(ZFileAcceptedEvent event) async {
+    final session = _session!;
     final data = _fileOffers!.current.accept(event.offset);
     var bytesSent = 0;
 
-    await stdin.addStream(
-      data.transform(
-        StreamTransformer<Uint8List, Uint8List>.fromHandlers(
-          handleData: (chunk, sink) {
-            bytesSent += chunk.length;
-            _session!.sendFileData(chunk);
-            sink.add(_session!.dataToSend());
-          },
-        ),
-      ),
+    final sendSink = _sendSink = StreamController<Uint8List>();
+    final subscription = data.listen(
+      (chunk) {
+        bytesSent += chunk.length;
+        session.sendFileData(chunk);
+        sendSink.add(session.dataToSend());
+      },
+      onError: sendSink.addError,
+      onDone: sendSink.close,
     );
+    sendSink
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = subscription.cancel;
 
-    _session!.finishSending(event.offset + bytesSent);
+    try {
+      await stdin.addStream(sendSink.stream);
+    } finally {
+      _sendSink = null;
+    }
+
+    // The session was dropped while the file was being sent. Without this the
+    // remote keeps waiting for the rest.
+    if (_session != session) {
+      stdin.add(_zmodemAbort);
+      return;
+    }
+    session.finishSending(event.offset + bytesSent);
+  }
+
+  /// Stops sending the current file, if any.
+  void _abortSending() {
+    _sendSink
+      ?..onCancel?.call()
+      ..close();
   }
 
   void _handleFileSkippedEvent(ZFileSkippedEvent event) {
@@ -238,9 +318,11 @@ class ZModemMux {
   /// Creates a [ZModemOffer] ƒrom the info from remote peer that can be used
   /// by local client to accept or skip the file.
   ZModemOffer _createRemoteOffer(ZModemFileInfo fileInfo) {
+    final session = _session;
     return ZModemCallbackOffer(
       fileInfo,
       onAccept: (offset) {
+        if (_session != session) return const Stream.empty();
         _session!.acceptFile(offset);
         _flush();
 
@@ -248,6 +330,7 @@ class ZModemMux {
         return _receiveSink!.stream;
       },
       onSkip: () {
+        if (_session != session) return;
         _session!.skipFile();
         _flush();
       },
@@ -255,20 +338,21 @@ class ZModemMux {
   }
 
   void _createReceiveSink() {
+    // A paused stream that is cancelled gets no onResume.
     _receiveSink = StreamController<Uint8List>(
-      onPause: () {
-        // _stdoutSubscription.pause();
-      },
-      onResume: () {
-        // _stdoutSubscription.resume();
-      },
+      onPause: _stdoutSubscription.pause,
+      onResume: _stdoutSubscription.resume,
+      onCancel: _stdoutSubscription.resume,
     );
   }
 
   Future<void> _closeReceiveSink() async {
     _stdoutSubscription.resume();
-    await _receiveSink?.close();
+    final receiveSink = _receiveSink;
     _receiveSink = null;
+    // What is left to read no longer has a say in stdout.
+    receiveSink?.onPause = null;
+    await receiveSink?.close();
   }
 
   /// Requests remote to close the session.
@@ -278,9 +362,9 @@ class ZModemMux {
 
   /// Clears all ZModem state.
   Future<void> _reset() async {
-    await _closeReceiveSink();
     _fileOffers = null;
     _session = null;
+    await _closeReceiveSink();
   }
 
   /// Sends all pending data packets to the remote. No data is automatically

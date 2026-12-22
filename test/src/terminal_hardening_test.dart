@@ -2,6 +2,18 @@ import 'package:test/test.dart';
 import 'package:xterm3/xterm.dart';
 
 void main() {
+  test('DECRQCRA does not read the screen back by default', () {
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add)..resize(20, 5);
+
+    terminal.write('secret\x1b[1;1;1;1;1;1*y\x1b[1*y');
+    expect(output, isEmpty);
+
+    terminal.allowChecksumReport = true;
+    terminal.write('\x1b[1;1;1;1;1;1*y');
+    expect(output, hasLength(1));
+  });
+
   group('remote resize', () {
     const sequences = {
       'CSI 8 t': '\x1b[8;1;1t',
@@ -186,6 +198,22 @@ void main() {
       expect(terminal.buffer.lines[0].getBackground(0), CellColor.normal);
     });
 
+    test('clears the DECSACE extent and the title modes', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+      const query = '\x1bP\$q*x\x1b\\\x1bP\$q>0t\x1b\\';
+      terminal.write(query);
+      final initial = output.toList();
+      output.clear();
+
+      terminal.write('\x1b[2*x\x1b[>0t$query');
+      expect(output, isNot(initial));
+      output.clear();
+
+      terminal.write('\x1bc$query');
+      expect(output, initial);
+    });
+
     test('clears saved DEC modes', () {
       final terminal = Terminal();
       terminal.write('\x1b[?7l\x1b[?7s\x1bc\x1b[?7r');
@@ -216,6 +244,27 @@ void main() {
       final terminal = Terminal()..write('\x1b[1;7H\x1b[3d');
       expect(terminal.buffer.cursorX, 6);
       expect(terminal.buffer.cursorY, 2);
+    });
+
+    test('CHA and HPA leave the margins outside origin mode', () {
+      for (final set in ['G', '`']) {
+        final terminal = Terminal()..resize(40, 10);
+        terminal.write('\x1b[?69h\x1b[10;20s\x1b[3;15H');
+
+        terminal.write('\x1b[2$set');
+        expect(terminal.buffer.cursorX, 1);
+        terminal.write('\x1b[3;15H\x1b[30$set');
+        expect(terminal.buffer.cursorX, 29);
+        expect(terminal.buffer.cursorY, 2);
+      }
+    });
+
+    test('CHA keeps the row in origin mode', () {
+      final terminal = Terminal()..resize(40, 10);
+      terminal.write('\x1b[4;8r\x1b[?6h\x1b[2;1H\x1b[5G');
+
+      expect(terminal.buffer.cursorX, 4);
+      expect(terminal.buffer.cursorY, 4);
     });
 
     test('CHA and HPA are relative to the left margin', () {

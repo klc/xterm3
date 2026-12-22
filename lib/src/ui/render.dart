@@ -75,6 +75,8 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _recordTerminalLayoutState();
     if (attached) _terminal.addListener(_onTerminalChange);
     _resizeTerminalIfNeeded();
+    _updateCursorBlinking(force: true);
+    _markEditableRectDirty();
     markNeedsLayout();
   }
 
@@ -107,6 +109,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   set autoResize(bool value) {
     if (value == _autoResize) return;
     _autoResize = value;
+    // The size was tracked without being applied while this was off; forget it
+    // so that the next layout sees a change.
+    if (value) _viewportSize = null;
     markNeedsLayout();
   }
 
@@ -147,6 +152,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (attached) _focusNode.removeListener(_onFocusChange);
     _focusNode = value;
     if (attached) _focusNode.addListener(_onFocusChange);
+    _updateCursorBlinking(force: true);
     markNeedsPaint();
   }
 
@@ -243,6 +249,10 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// scrolled-up view on the same text while a full scrollback drops lines.
   Object? _layoutLines;
   var _layoutTrimmedLines = 0;
+
+  /// The line height of the last layout, which [_offset] is in units of until
+  /// the next one.
+  var _layoutLineHeight = 0.0;
 
   void _onScroll() {
     _stickToBottom = _scrollOffset >= _appliedMaxScrollExtent;
@@ -423,8 +433,19 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void performLayout() {
     size = constraints.biggest;
 
+    // Taken before the resize below: the new line height usually comes with a
+    // new width, and the reflow moves the text to other rows.
+    final top = _anchorTopLine();
     _updateViewportSize();
     _recordTerminalLayoutState();
+    if (top != null) {
+      if (_terminal.buffer.ownsAnchor(top.line)) {
+        _offset.correctBy(
+          (top.line.y + top.fraction) * lineHeight - _scrollOffset,
+        );
+      }
+      top.line.dispose();
+    }
 
     _updateScrollOffset();
 
@@ -438,7 +459,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           when position.activity is BallisticScrollActivity) {
         position.goIdle();
       }
-    } else if (identical(lines, _layoutLines)) {
+    } else if (top == null && identical(lines, _layoutLines)) {
       final trimmed = lines.absoluteStartIndex - _layoutTrimmedLines;
       if (trimmed > 0) {
         _offset.correctBy(-min(trimmed * lineHeight, _scrollOffset));
@@ -446,6 +467,26 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     _layoutLines = lines;
     _layoutTrimmedLines = lines.absoluteStartIndex;
+    _layoutLineHeight = lineHeight;
+  }
+
+  /// The line at the top of a scrolled-up view, and how much of it is scrolled
+  /// out, when the line height has changed since the last layout. Null when it
+  /// has not, or when the view follows the bottom.
+  ({CellAnchor line, double fraction})? _anchorTopLine() {
+    final lines = _terminal.buffer.lines;
+    if (_stickToBottom ||
+        _layoutLineHeight == lineHeight ||
+        !identical(lines, _layoutLines)) {
+      return null;
+    }
+    final trimmed = lines.absoluteStartIndex - _layoutTrimmedLines;
+    final top = max(_scrollOffset / _layoutLineHeight - trimmed, 0.0);
+    final row = min(top.floor(), lines.length - 1);
+    return (
+      line: _terminal.buffer.createAnchor(0, row),
+      fraction: top - row,
+    );
   }
 
   /// Total height of the terminal in pixels. Includes scrollback buffer.
@@ -731,7 +772,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Set when the cursor rect may have moved, cleared once it has been
   /// reported. See [_notifyEditableRect].
-  var _editableRectDirty = false;
+  var _editableRectDirty = true;
 
   /// Marks the editable rect as needing to be reported after the next paint.
   ///
@@ -804,8 +845,16 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// be called in [performLayout] after the viewport size has been updated.
   void _updateScrollOffset() {
     _offset.applyViewportDimension(_viewportHeight);
+    final previousMaxScrollExtent = _appliedMaxScrollExtent;
     _appliedMaxScrollExtent = _maxScrollExtent;
     _offset.applyContentDimensions(0, _appliedMaxScrollExtent);
+    // A taller view or a shorter buffer can bring the end to the viewport
+    // rather than the other way around. The position is then clamped without
+    // telling its listeners, so [_onScroll] does not see it arrive.
+    if (_appliedMaxScrollExtent < previousMaxScrollExtent &&
+        _scrollOffset >= _appliedMaxScrollExtent) {
+      _stickToBottom = true;
+    }
   }
 
   bool get _isComposingText {
@@ -932,8 +981,8 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   ///  2. [_paintOverlayBackgrounds] - cursor line highlight, search, custom
   ///     highlights, selection, and the block cursor rectangle.
   ///  3. [_paintStaticForegrounds] - the glyphs of every visible line.
-  ///  4. [_paintOverlayForegrounds] - text that overlays redraw in their own
-  ///     colors, underlines, composing text, and non-block cursors.
+  ///  4. [_paintOverlayForegrounds] - underlines, composing text, and
+  ///     non-block cursors.
   ///
   /// The two static passes are the ones whose output depends only on the
   /// buffer, and are what a line cache would record. They are deliberately
@@ -969,6 +1018,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
     final cursor = _resolveCursorPaintState(effectFirstLine, effectLastLine);
     final selection = _controller.selectionFor(_terminal.buffer);
+    final searchHits = _visibleSearchHits(effectFirstLine, effectLastLine);
 
     _paintStaticBackgrounds(canvas, offset, effectFirstLine, effectLastLine);
     _paintOverlayBackgrounds(
@@ -978,6 +1028,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       effectLastLine,
       cursor,
       selection,
+      searchHits,
     );
     _paintStaticForegrounds(
       canvas,
@@ -985,6 +1036,8 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       effectFirstLine,
       effectLastLine,
       cursor,
+      selection,
+      searchHits,
     );
     _paintOverlayForegrounds(
       canvas,
@@ -992,7 +1045,6 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       effectFirstLine,
       effectLastLine,
       cursor,
-      selection,
     );
 
     canvas.restore();
@@ -1076,6 +1128,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int lastLine,
     _CursorPaintState cursor,
     BufferRange? selection,
+    List<_SearchHit> searchHits,
   ) {
     if (_terminal.cursorLineHighlightMode &&
         _terminal.buffer.absoluteCursorY >= firstLine &&
@@ -1092,7 +1145,13 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       );
     }
 
-    _paintSearchHighlightBackgrounds(canvas, offset, firstLine, lastLine);
+    _paintSearchHighlightBackgrounds(
+      canvas,
+      offset,
+      searchHits,
+      firstLine,
+      lastLine,
+    );
 
     _paintHighlights(
       canvas,
@@ -1121,10 +1180,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Pass 3: the glyphs of every visible line.
   ///
-  /// Two things keep this from depending on the buffer alone, and both have to
-  /// be dealt with before a line can be cached:
+  /// Three things keep this from depending on the buffer alone, and all have
+  /// to be dealt with before a line can be cached:
   ///  - the cell under a focused block cursor is drawn in inverted colors, so
   ///    the cursor's row differs from what the buffer says;
+  ///  - selected text and search hits are drawn in the colors of the overlay
+  ///    covering them;
   ///  - [_textBlinkVisible] hides cells with the blink attribute for half of
   ///    the blink cycle.
   void _paintStaticForegrounds(
@@ -1133,8 +1194,11 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int firstLine,
     int lastLine,
     _CursorPaintState cursor,
+    BufferRange? selection,
+    List<_SearchHit> searchHits,
   ) {
     final lines = _terminal.buffer.lines;
+    final overlays = _textOverlays(selection, searchHits, firstLine, lastLine);
     var hasBlinkingText = false;
 
     for (var i = firstLine; i <= lastLine; i++) {
@@ -1150,6 +1214,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               false => null,
             },
             cursorForeground: cursor.foreground,
+            overlays: overlays[i],
             followingLines: () => [
               for (var j = i + 1; j <= lastLine; j++) lines[j],
             ],
@@ -1162,38 +1227,58 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _updateTextBlinking(hasBlinkingText);
   }
 
-  /// Pass 4: text redrawn in an overlay's own colors, decorations, and the
-  /// cursors that go on top of the glyphs rather than underneath them.
+  /// What covers the text of each line under the selection or a search hit,
+  /// by line and column. The selection goes over search hits.
+  Map<int, List<TextOverlay?>> _textOverlays(
+    BufferRange? selection,
+    List<_SearchHit> searchHits,
+    int firstLine,
+    int lastLine,
+  ) {
+    final overlays = <int, List<TextOverlay?>>{};
+    final width = _terminal.viewWidth;
+    void cover(BufferRange range, TextOverlay overlay) {
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
+        final line = overlays[segment.line] ??= List.filled(width, null);
+        final end = min(segment.end ?? width, width);
+        for (var column = segment.start ?? 0; column < end; column++) {
+          line[column] = overlay;
+        }
+      }
+    }
+
+    final hit = TextOverlay(
+      background: _painter.searchHitBackgroundColor,
+      foreground: _painter.searchHitForegroundColor,
+    );
+    final currentHit = TextOverlay(
+      background: _painter.searchHitBackgroundCurrentColor,
+      foreground: _painter.searchHitForegroundColor,
+    );
+    for (final (:range, :isCurrent) in searchHits) {
+      cover(range, isCurrent ? currentHit : hit);
+    }
+    if (selection != null) {
+      cover(
+        selection,
+        TextOverlay(
+          background: _painter.selectionColor,
+          foreground: _painter.selectionForegroundColor,
+        ),
+      );
+    }
+    return overlays;
+  }
+
+  /// Pass 4: decorations, and the cursors that go on top of the glyphs rather
+  /// than underneath them.
   void _paintOverlayForegrounds(
     Canvas canvas,
     Offset offset,
     int firstLine,
     int lastLine,
     _CursorPaintState cursor,
-    BufferRange? selection,
   ) {
-    _paintSearchHighlightForegrounds(
-      canvas,
-      offset,
-      firstLine,
-      lastLine,
-      cursorColumn: cursor.invertedColumn,
-      cursorForeground: cursor.foreground,
-    );
-
-    if (selection != null) {
-      _paintSelectionForegrounds(
-        canvas,
-        offset,
-        selection,
-        firstLine,
-        lastLine,
-        _painter.selectionForegroundColor,
-        cursorColumn: cursor.invertedColumn,
-        cursorForeground: cursor.foreground,
-      );
-    }
-
     _paintUnderlines(
       canvas,
       offset,
@@ -1413,74 +1498,8 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     int firstLine,
     int lastLine,
   ) {
-    for (final segment in selection.toSegments()) {
-      if (segment.line >= _terminal.buffer.lines.length) {
-        break;
-      }
-
-      if (segment.line < firstLine) {
-        continue;
-      }
-
-      if (segment.line > lastLine) {
-        break;
-      }
-
+    for (final segment in selection.segmentsBetween(firstLine, lastLine)) {
       _paintSegment(canvas, offset, segment, _painter.selectionColor);
-    }
-  }
-
-  void _paintSelectionForegrounds(
-    Canvas canvas,
-    Offset offset,
-    BufferRange selection,
-    int firstLine,
-    int lastLine,
-    Color? foreground, {
-    int? cursorColumn,
-    Color? cursorForeground,
-  }) {
-    for (final segment in selection.toSegments()) {
-      if (segment.line >= _terminal.buffer.lines.length) {
-        break;
-      }
-
-      if (segment.line < firstLine) {
-        continue;
-      }
-
-      if (segment.line > lastLine) {
-        break;
-      }
-
-      final start = segment.start ?? 0;
-      final end = segment.end ?? _terminal.viewWidth;
-      final segmentOffset = getSegmentOffset(segment, offset);
-      canvas.save();
-      canvas.clipRect(
-        Rect.fromLTWH(
-          segmentOffset.dx,
-          segmentOffset.dy,
-          (end - start) * _painter.cellSize.width,
-          _painter.cellSize.height,
-        ),
-      );
-      _painter.paintLineForegrounds(
-        canvas,
-        _lineOrigin(offset, segment.line),
-        _terminal.buffer.lines[segment.line],
-        blinkVisible: _textBlinkVisible,
-        activeHyperlinkId: _activeHyperlinkId,
-        cursorColumn: switch (
-            segment.line == _terminal.buffer.absoluteCursorY) {
-          true => cursorColumn,
-          false => null,
-        },
-        cursorForeground: cursorForeground,
-        foregroundOverride: foreground,
-        ensureSelectionContrast: true,
-      );
-      canvas.restore();
     }
   }
 
@@ -1500,15 +1519,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         continue;
       }
 
-      for (var segment in range.toSegments()) {
-        if (segment.line < firstLine) {
-          continue;
-        }
-
-        if (segment.line > lastLine) {
-          break;
-        }
-
+      for (var segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintSegment(canvas, offset, segment, highlight.color);
       }
     }
@@ -1517,88 +1528,37 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void _paintSearchHighlightBackgrounds(
     Canvas canvas,
     Offset offset,
+    List<_SearchHit> searchHits,
     int firstLine,
     int lastLine,
   ) {
-    final highlights = _controller.searchHighlights;
-    for (var index = 0; index < highlights.length; index++) {
-      final range = _visibleSearchHighlightRange(
-        highlights[index],
-        firstLine,
-        lastLine,
-      );
-      if (range == null) continue;
-
-      final color = switch (index == _controller.currentSearchHighlight) {
+    for (final (:range, :isCurrent) in searchHits) {
+      final color = switch (isCurrent) {
         true => _painter.searchHitBackgroundCurrentColor,
         false => _painter.searchHitBackgroundColor,
       };
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) continue;
-        if (segment.line > lastLine) break;
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintSegment(canvas, offset, segment, color);
       }
     }
   }
 
-  void _paintSearchHighlightForegrounds(
-    Canvas canvas,
-    Offset offset,
-    int firstLine,
-    int lastLine, {
-    required int? cursorColumn,
-    required Color cursorForeground,
-  }) {
-    final clipPath = Path();
-    final highlightedLines = <int>{};
+  /// The search highlights on screen. A search can have a hit on every line
+  /// of the scrollback, so a frame looks through them once and the passes
+  /// share the result.
+  List<_SearchHit> _visibleSearchHits(int firstLine, int lastLine) {
+    final hits = <_SearchHit>[];
+    var index = 0;
     for (final highlight in _controller.searchHighlights) {
-      final range = _visibleSearchHighlightRange(
-        highlight,
-        firstLine,
-        lastLine,
-      );
-      if (range == null) continue;
-
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) continue;
-        if (segment.line > lastLine) break;
-
-        final start = segment.start ?? 0;
-        final end = segment.end ?? _terminal.viewWidth;
-        final segmentOffset = getSegmentOffset(segment, offset);
-        clipPath.addRect(
-          Rect.fromLTWH(
-            segmentOffset.dx,
-            segmentOffset.dy,
-            (end - start) * _painter.cellSize.width,
-            _painter.cellSize.height,
-          ),
-        );
-        highlightedLines.add(segment.line);
+      final range =
+          _visibleSearchHighlightRange(highlight, firstLine, lastLine);
+      if (range != null) {
+        final isCurrent = index == _controller.currentSearchHighlight;
+        hits.add((range: range, isCurrent: isCurrent));
       }
+      index++;
     }
-    if (highlightedLines.isEmpty) return;
-
-    canvas.save();
-    canvas.clipPath(clipPath);
-    for (final line in highlightedLines) {
-      _painter.paintLineForegrounds(
-        canvas,
-        _lineOrigin(offset, line),
-        _terminal.buffer.lines[line],
-        blinkVisible: _textBlinkVisible,
-        activeHyperlinkId: _activeHyperlinkId,
-        cursorColumn: switch (
-            cursorColumn != null && line == _terminal.buffer.absoluteCursorY) {
-          true => cursorColumn,
-          false => null,
-        },
-        cursorForeground: cursorForeground,
-        foregroundOverride: _painter.searchHitForegroundColor,
-        ensureSelectionContrast: true,
-      );
-    }
-    canvas.restore();
+    return hits;
   }
 
   BufferRangeLine? _visibleSearchHighlightRange(
@@ -1637,15 +1597,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         continue;
       }
 
-      for (final segment in range.toSegments()) {
-        if (segment.line < firstLine) {
-          continue;
-        }
-
-        if (segment.line > lastLine) {
-          break;
-        }
-
+      for (final segment in range.segmentsBetween(firstLine, lastLine)) {
         _paintUnderline(canvas, offset, segment, underline.color);
       }
     }
@@ -1692,6 +1644,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return _lineOrigin(paintOffset, segment.line, column: start);
   }
 }
+
+/// A search highlight on screen, and whether it is the current one.
+typedef _SearchHit = ({BufferRangeLine range, bool isCurrent});
 
 /// The cursor state the paint passes share, resolved once per frame by
 /// [RenderTerminal._resolveCursorPaintState].
@@ -1744,8 +1699,4 @@ class _CursorPaintState {
   /// underneath the glyphs, and that one cell is then drawn in swapped colors
   /// on top of it.
   bool get invertsCell => shouldPaintBlock && hasFocus;
-
-  /// [column] when a cell is being inverted, null otherwise - the shape the
-  /// painter's `cursorColumn` arguments expect.
-  int? get invertedColumn => invertsCell ? column : null;
 }

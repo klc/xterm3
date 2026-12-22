@@ -1,3 +1,6 @@
+import 'dart:collection';
+import 'dart:ui' show PictureRecorder;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +35,36 @@ void main() {
 
     render.detach();
     setup.focusNode.dispose();
+  });
+
+  testWidgets('cursor blink follows a new focus node', (tester) async {
+    final setup = _createRenderTerminal();
+    final render = setup.render;
+    setup.terminal.write('\x1b[?12h');
+    render.attach(PipelineOwner());
+
+    final focusNode = FocusNode();
+    await tester.pumpWidget(Focus(
+      focusNode: focusNode,
+      autofocus: true,
+      child: const SizedBox(),
+    ));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    render.focusNode = focusNode;
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(render.isCursorBlinkVisible, isFalse);
+
+    render.focusNode = setup.focusNode;
+    expect(render.isCursorBlinkVisible, isTrue);
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(render.isCursorBlinkVisible, isTrue);
+
+    render.detach();
+    setup.focusNode.dispose();
+    await tester.pumpWidget(const SizedBox());
+    focusNode.dispose();
   });
 
   test('cursor blink skips repaint while the cursor is hidden', () {
@@ -245,6 +278,160 @@ void main() {
 
     render.detach();
     setup.focusNode.dispose();
+  });
+
+  test('a frame does not walk overlays off screen', () {
+    final controller = _CountingController();
+    final setup = _createRenderTerminal(
+      controller: controller,
+      offset: _TestViewportOffset(),
+    );
+    final render = setup.render;
+    setup.terminal.write('hello\r\n' * 500);
+    // At the bottom, below the whole selection but its end.
+    render.layout(BoxConstraints.tight(Size(
+      render.cellSize.width * 10,
+      render.cellSize.height * 5,
+    )));
+    final buffer = setup.terminal.buffer;
+    controller.setSelection(
+      buffer.createAnchor(0, 0),
+      buffer.createAnchor(5, 499),
+    );
+    controller.setSearchHighlights(buffer, [
+      for (var i = 0; i < 500; i++)
+        BufferRangeLine(CellOffset(1, i), CellOffset(3, i)),
+    ]);
+
+    controller.hitsRead = 0;
+    final layer = OffsetLayer();
+    final context = PaintingContext(layer, Offset.zero & render.size);
+    render.paint(context, Offset.zero);
+    // ignore: invalid_use_of_protected_member
+    context.stopRecordingIfNeeded();
+
+    expect(controller.segmentsWalked, 0);
+    // Once for the whole frame, whichever passes draw them.
+    expect(controller.hitsRead, 500);
+
+    layer.dispose();
+    setup.focusNode.dispose();
+  });
+
+  group('text under an overlay is drawn once', () {
+    // Glyphs of 17.5 pixels in cells of 18 have half-covered edges, which a
+    // second drawing darkens; the shade is translucent as a whole.
+    Future<List<int>> shot(
+      String text, {
+      Color selectionColor = const Color(0x00000000),
+      List<(CellOffset, CellOffset)> selections = const [],
+      List<BufferRangeLine> hits = const [],
+      SelectionMode mode = SelectionMode.line,
+    }) async {
+      final setup = _createRenderTerminal(
+        fontSize: 17.5,
+        theme: _withSelection(TerminalThemes.whiteOnBlack, selectionColor),
+      );
+      final render = setup.render;
+      final size = Size(render.cellSize.width * 10, render.cellSize.height * 5);
+      render.layout(BoxConstraints.tight(size));
+      setup.terminal.write('\x1b[?25l$text');
+      final buffer = setup.terminal.buffer;
+      for (final (begin, end) in selections) {
+        setup.controller.setSelection(
+          buffer.createAnchorFromOffset(begin),
+          buffer.createAnchorFromOffset(end),
+          mode: mode,
+        );
+      }
+      setup.controller.setSearchHighlights(buffer, hits);
+
+      final recorder = PictureRecorder();
+      render.paint(
+        _CanvasContext(Canvas(recorder), Offset.zero & size),
+        Offset.zero,
+      );
+      final picture = recorder.endRecording();
+      final image =
+          await picture.toImage(size.width.ceil(), size.height.ceil());
+      final bytes = await image.toByteData();
+      picture.dispose();
+      image.dispose();
+      render.dispose();
+      setup.focusNode.dispose();
+      return bytes!.buffer.asUint8List();
+    }
+
+    const text = 'abc \x1b[31mdef\x1b[0m\u2591x\r\n'
+        '\x1b[4mghi\x1b[0m \u4e2d\u6587jk\r\n'
+        'lm\u2502no e\u0301p\r\nq';
+
+    test('a transparent selection changes no pixel', () async {
+      final plain = await shot(text);
+      for (final mode in SelectionMode.values) {
+        for (final (begin, end) in [
+          (const CellOffset(2, 0), const CellOffset(6, 0)),
+          (const CellOffset(6, 0), const CellOffset(3, 2)),
+          (const CellOffset(0, 0), const CellOffset(10, 4)),
+        ]) {
+          expect(
+            await shot(text, selections: [(begin, end)], mode: mode),
+            plain,
+            reason: '$mode $begin to $end',
+          );
+        }
+      }
+    });
+
+    test('selected text keeps no fringe of its own color', () async {
+      // OSC 19 draws all selected text in one color.
+      Future<List<int>> selected(int color) => shot(
+            '\x1b]19;#00ff00\x07\x1b[${color}mabcdef',
+            selectionColor: const Color(0xff303030),
+            selections: [(const CellOffset(0, 0), const CellOffset(6, 0))],
+          );
+      expect(await selected(31), await selected(34));
+    });
+
+    test('a search hit does not take its text color from the selection',
+        () async {
+      // Black text reads on both hit backgrounds, but not on the darker of
+      // these selections.
+      Future<List<int>> hits(Color selectionColor) => shot(
+            'abcdef',
+            selectionColor: selectionColor,
+            hits: [
+              BufferRangeLine(const CellOffset(0, 0), const CellOffset(2, 0)),
+              BufferRangeLine(const CellOffset(3, 0), const CellOffset(5, 0)),
+            ],
+          );
+      expect(
+        await hits(const Color(0xff1f2430)),
+        await hits(const Color(0xffaeafad)),
+      );
+    });
+
+    test('a search hit keeps no fringe, selected or not', () async {
+      Future<List<int>> hit(int color, {required bool selected}) => shot(
+            '\x1b]19;#00ff00\x07\x1b[${color}mabcdef',
+            selectionColor: const Color(0xff303030),
+            hits: [
+              // Overlapping, which a caller is free to pass.
+              BufferRangeLine(const CellOffset(0, 0), const CellOffset(4, 0)),
+              BufferRangeLine(const CellOffset(2, 0), const CellOffset(6, 0)),
+            ],
+            selections: [
+              if (selected) (const CellOffset(1, 0), const CellOffset(3, 0)),
+            ],
+          );
+      for (final selected in [false, true]) {
+        expect(
+          await hit(31, selected: selected),
+          await hit(34, selected: selected),
+          reason: 'selected: $selected',
+        );
+      }
+    });
   });
 
   test('character selection expands forward endpoint across rows', () {
@@ -469,6 +656,24 @@ void main() {
 
     expect(setup.terminal.viewWidth, 8);
     expect(setup.terminal.viewHeight, 4);
+
+    setup.focusNode.dispose();
+  });
+
+  test('turning auto resize on fits the terminal to the view', () {
+    final setup = _createRenderTerminal();
+    final render = setup.render;
+    final constraints = BoxConstraints.tight(Size(
+      render.cellSize.width * 20,
+      render.cellSize.height * 8,
+    ));
+
+    render.layout(constraints);
+    expect((setup.terminal.viewWidth, setup.terminal.viewHeight), (10, 5));
+
+    render.autoResize = true;
+    render.layout(constraints);
+    expect((setup.terminal.viewWidth, setup.terminal.viewHeight), (20, 8));
 
     setup.focusNode.dispose();
   });
@@ -751,12 +956,15 @@ void main() {
   bool autoResize = false,
   double backgroundOpacity = 1,
   ViewportOffset? offset,
+  TerminalController? controller,
   void Function(String)? onOutput,
   String? composingText,
   String? predictionText,
+  double fontSize = 20,
+  TerminalTheme theme = TerminalThemes.whiteOnBlack,
 }) {
   final terminal = Terminal(onOutput: onOutput)..resize(10, 5);
-  final controller = TerminalController();
+  controller ??= TerminalController();
   final focusNode = FocusNode();
   final render = RenderTerminal(
     terminal: terminal,
@@ -765,10 +973,10 @@ void main() {
     padding: padding,
     autoResize: autoResize,
     backgroundOpacity: backgroundOpacity,
-    textStyle: const TerminalStyle(fontSize: 20, height: 1),
+    textStyle: TerminalStyle(fontSize: fontSize, height: 1),
     textScaler: TextScaler.noScaling,
     devicePixelRatio: 1,
-    theme: TerminalThemes.whiteOnBlack,
+    theme: theme,
     focusNode: focusNode,
     cursorType: TerminalCursorType.block,
     alwaysShowCursor: false,
@@ -781,6 +989,97 @@ void main() {
     controller: controller,
     focusNode: focusNode,
   );
+}
+
+/// Paints straight to a canvas, so that a test can look at the pixels.
+class _CanvasContext extends PaintingContext {
+  _CanvasContext(this.canvas, Rect bounds) : super(ContainerLayer(), bounds);
+
+  @override
+  final Canvas canvas;
+}
+
+TerminalTheme _withSelection(TerminalTheme theme, Color selection) {
+  return TerminalTheme(
+    cursor: theme.cursor,
+    selection: selection,
+    foreground: theme.foreground,
+    background: theme.background,
+    black: theme.black,
+    white: theme.white,
+    red: theme.red,
+    green: theme.green,
+    yellow: theme.yellow,
+    blue: theme.blue,
+    magenta: theme.magenta,
+    cyan: theme.cyan,
+    brightBlack: theme.brightBlack,
+    brightRed: theme.brightRed,
+    brightGreen: theme.brightGreen,
+    brightYellow: theme.brightYellow,
+    brightBlue: theme.brightBlue,
+    brightMagenta: theme.brightMagenta,
+    brightCyan: theme.brightCyan,
+    brightWhite: theme.brightWhite,
+    searchHitBackground: theme.searchHitBackground,
+    searchHitBackgroundCurrent: theme.searchHitBackgroundCurrent,
+    searchHitForeground: theme.searchHitForeground,
+  );
+}
+
+/// Counts the segments its selection is walked by and the search highlights
+/// read from it.
+class _CountingController extends TerminalController {
+  var segmentsWalked = 0;
+
+  var hitsRead = 0;
+
+  @override
+  BufferRange? selectionFor(Buffer buffer) {
+    final range = super.selectionFor(buffer);
+    if (range == null) return null;
+    return _CountingRange(this, range.begin, range.end);
+  }
+
+  @override
+  List<TerminalSearchHighlight> get searchHighlights =>
+      _CountingList(this, super.searchHighlights);
+}
+
+class _CountingRange extends BufferRangeLine {
+  _CountingRange(this.controller, super.begin, super.end);
+
+  final _CountingController controller;
+
+  @override
+  Iterable<BufferSegment> toSegments() => super.toSegments().map((segment) {
+        controller.segmentsWalked++;
+        return segment;
+      });
+}
+
+class _CountingList extends ListBase<TerminalSearchHighlight> {
+  _CountingList(this.controller, this.list);
+
+  final _CountingController controller;
+
+  final List<TerminalSearchHighlight> list;
+
+  @override
+  int get length => list.length;
+
+  @override
+  set length(int value) => list.length = value;
+
+  @override
+  TerminalSearchHighlight operator [](int index) {
+    controller.hitsRead++;
+    return list[index];
+  }
+
+  @override
+  void operator []=(int index, TerminalSearchHighlight value) =>
+      list[index] = value;
 }
 
 class _TestViewportOffset extends ViewportOffset {

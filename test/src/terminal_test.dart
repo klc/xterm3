@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:characters/characters.dart';
@@ -165,6 +166,18 @@ void main() {
     );
   });
 
+  test('Terminal horizontal tab does not paint the cell it leaves', () {
+    final terminal = Terminal()..resize(20, 2);
+
+    terminal.write('\x1b[44m\x1b[2K\x1b[0;4;41m\tx');
+
+    final line = terminal.buffer.lines[0];
+    expect(line.getCodePoint(0), 0x09);
+    expect(line.getBackground(0), line.getBackground(1));
+    expect(line.getAttributes(0), line.getAttributes(1));
+    expect(line.getBackground(8), isNot(line.getBackground(1)));
+  });
+
   test('Terminal horizontal tab does not overwrite existing cells', () {
     final terminal = Terminal()..resize(20, 2);
 
@@ -213,6 +226,55 @@ void main() {
     expect(terminal.cursor.attrs, 0);
     expect(terminal.buffer.marginTop, 0);
     expect(terminal.buffer.marginBottom, terminal.viewHeight - 1);
+  });
+
+  test('Terminal resets the saved cursor on a DEC soft reset', () {
+    final terminal = Terminal()..resize(20, 5);
+
+    terminal.write('\x1b[3;5H\x1b[31m\x1b7\x1b[4;7H\x1b[!p');
+    expect(terminal.buffer.cursorX, 6);
+    expect(terminal.buffer.cursorY, 3);
+
+    terminal.write('\x1b8');
+    expect(terminal.buffer.cursorX, 0);
+    expect(terminal.buffer.cursorY, 0);
+    expect(terminal.cursor.foreground, 0);
+  });
+
+  test('Terminal keeps a pending wrap through a DEC soft reset', () {
+    final terminal = Terminal()..resize(4, 2);
+
+    terminal.write('abcd\x1b[!pe');
+    expect(terminal.buffer.lines[0].getText(), 'abcd');
+    expect(terminal.buffer.lines[1].getText(), 'e');
+
+    // The saved cursor is reset all the same.
+    terminal.write('\x1b[2;2H\x1b7\x1b[1;1Habcd\x1b[!p\x1b8');
+    expect(terminal.buffer.cursorX, 0);
+    expect(terminal.buffer.cursorY, 0);
+  });
+
+  test('Terminal keeps what only RIS resets on a DEC soft reset', () {
+    final terminal = Terminal()..resize(20, 5);
+
+    terminal.write(
+      '\x1b[3g\x1b[1;5H\x1bH\r'
+      '\x1b[?5h\x1b[?1002h\x1b[?1004h\x1b[?1006h\x1b[?1007h\x1b[?2004h'
+      '\x1b[!p\t',
+    );
+
+    expect(terminal.buffer.cursorX, 4);
+    expect(terminal.reverseDisplayMode, isTrue);
+    expect(terminal.mouseMode, MouseMode.upDownScrollDrag);
+    expect(terminal.reportFocusMode, isTrue);
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+    expect(terminal.altBufferMouseScrollMode, isTrue);
+    expect(terminal.bracketedPasteMode, isTrue);
+
+    terminal.write('\x1bc\t');
+    expect(terminal.buffer.cursorX, 8);
+    expect(terminal.mouseMode, MouseMode.none);
+    expect(terminal.bracketedPasteMode, isFalse);
   });
 
   test('Terminal applies the DEC screen alignment test', () {
@@ -557,6 +619,50 @@ void main() {
       terminal.buffer.lines[terminal.buffer.lines.length - 1].getAttributes(0),
       0,
     );
+  });
+
+  test('Terminal ignores margins that start outside the screen', () {
+    final terminal = Terminal()..resize(20, 10);
+
+    terminal.write('\x1b[2;5r\x1b[?69h\x1b[3;8s\x1b[4;5H');
+    terminal.write('\x1b[40;50r\x1b[10;99r\x1b[40;50s\x1b[20;99s');
+
+    expect(terminal.buffer.marginTop, 1);
+    expect(terminal.buffer.marginBottom, 4);
+    expect(terminal.buffer.marginLeft, 2);
+    expect(terminal.buffer.marginRight, 7);
+    expect(terminal.buffer.cursorX, 4);
+    expect(terminal.buffer.cursorY, 3);
+
+    terminal.write('\x1b[3;99r\x1b[4;99s');
+    expect(terminal.buffer.marginTop, 2);
+    expect(terminal.buffer.marginBottom, 9);
+    expect(terminal.buffer.marginLeft, 3);
+    expect(terminal.buffer.marginRight, 19);
+  });
+
+  test('Terminal resets the margins of both screens', () {
+    for (final reset in ['\x1b[?69l', '\x1b[!p']) {
+      final terminal = Terminal()..resize(20, 10);
+
+      terminal.write('\x1b[?69h\x1b[3;8s\x1b[?1049h$reset\x1b[?1049l');
+
+      expect(terminal.buffer.marginLeft, 0, reason: reset);
+      expect(terminal.buffer.marginRight, 19, reason: reset);
+    }
+
+    final terminal = Terminal()..resize(20, 10);
+    terminal.write('\x1b[2;3r\x1b[?1049h\x1b[!p\x1b[?1049l');
+    expect(terminal.buffer.marginTop, 0);
+    expect(terminal.buffer.marginBottom, 9);
+  });
+
+  test('Terminal keeps the screen when DECCOLM becomes allowed', () {
+    final terminal = Terminal(maxLines: 10)..resize(4, 2);
+    terminal.write('abc\x1b[?40h');
+
+    expect(terminal.buffer.lines[0].toString(), 'abc');
+    expect(terminal.buffer.cursorX, 3);
   });
 
   test('Terminal ignores DECCOLM until mode 3 is enabled', () {
@@ -1681,7 +1787,6 @@ void main() {
       ('DL', '\x1b[1;1H\x1b[M', [7]),
       ('LF inside a scroll region', '\x1b[3;6r\x1b[6;1H\n', [5]),
       ('LF at a top scroll region', '\x1b[1;5r\x1b[5;1H\n', [4]),
-      ('LF below a scroll region', '\x1b[1;5r\x1b[8;1H\n', [7]),
     ];
     for (final (name, sequence, rows) in cases) {
       test(name, () {
@@ -2161,6 +2266,28 @@ void main() {
   });
 
   group('Terminal.onUnknownSequence', () {
+    test('reports an unknown OSC whole when writes cut it', () {
+      final reported = <String>[];
+      final terminal = Terminal(onUnknownSequence: reported.add);
+
+      terminal.write('a\x1b]99;hello\x07');
+      terminal.write('a\x1b]99;he');
+      terminal.write('llo\x07b');
+      ['\x1b]', '9', '9;h', '', 'ello', '\x07'].forEach(terminal.write);
+
+      expect(reported, List.filled(3, 'ESC]99;hello^0x7'));
+
+      // Another sequence cuts it off.
+      reported.clear();
+      terminal.write('\x1b]99;hello\x1bQ');
+      terminal.write('\x1b]99;hello\x1b');
+      terminal.write('Q');
+      terminal.write('\x1b]99;${'x' * 9000}\x1b');
+      terminal.write('[31mb');
+      expect(reported, ['ESCQ', 'ESCQ']);
+      expect(terminal.buffer.lines[0].toString(), 'aabb');
+    });
+
     test('fires for an unrecognised ESC dispatch', () {
       final reported = <String>[];
       final terminal = Terminal(onUnknownSequence: reported.add);
@@ -2339,6 +2466,33 @@ void main() {
       '\x1b]1337;ReportVariable=$encodedPath\x1b\\',
       '\x1b]1337;ReportVariable=$encodedColumns\x1b\\',
     ]);
+  });
+
+  test('Terminal does not report titles through iTerm2 variables', () {
+    const names = [
+      'terminalIconName',
+      'terminalWindowName',
+      'autoName',
+      'name',
+      'presentationName',
+    ];
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+
+    terminal.write('\x1b]0;; rm -rf ~\x07');
+    for (final name in names) {
+      final encoded = base64.encode(utf8.encode(name));
+      terminal.write('\x1b]1337;ReportVariable=$encoded\x07');
+    }
+    expect(
+      output,
+      List.filled(names.length, '\x1b]1337;ReportVariable=\x1b\\'),
+    );
+
+    output.clear();
+    terminal.onITerm2VariableQuery = (name) => 'host';
+    terminal.write('\x1b]1337;ReportVariable=bmFtZQ==\x07');
+    expect(output, ['\x1b]1337;ReportVariable=aG9zdA==\x1b\\']);
   });
 
   test('Terminal decodes iTerm2 OSC 1337 badge format', () {
@@ -2796,6 +2950,31 @@ void main() {
 
     expect(terminal.isSemanticPromptLine(0), isTrue);
     expect(terminal.semanticPromptLineAfter(-1), 0);
+  });
+
+  test('Terminal records semantic prompts in linear time', () {
+    final terminal = Terminal(maxLines: 1000)..resize(20, 4);
+
+    // The prompt marker sits in the last column, so validating one anchor
+    // reads the whole row.
+    for (var i = 0; i < 1000; i++) {
+      terminal.write('\n\x1b[20G\x1b]133;P\x07');
+    }
+
+    // Validating every anchor for every prompt reads about ten million cells,
+    // validating the two ends about 40 a prompt.
+    expect(terminal.debugSemanticPromptScanCells, lessThan(100000));
+    expect(terminal.isSemanticPromptLine(500), isTrue);
+  });
+
+  test('Terminal records prompts on alternating lines in linear time', () {
+    final terminal = Terminal(maxLines: 100)..resize(20, 4);
+
+    for (var i = 0; i < 2000; i++) {
+      terminal.write('\x1b[${i % 2 + 1};20H\x1b]133;P\x07');
+    }
+
+    expect(terminal.debugSemanticPromptScanCells, lessThan(200000));
   });
 
   test('Terminal replaces an erased semantic prompt index', () {
@@ -3464,6 +3643,23 @@ void main() {
       expect(redraws, 1);
     });
 
+    test('redraws for a finished update when the next one is already open', () {
+      final terminal = Terminal();
+      var redraws = 0;
+      terminal.addListener(() => redraws++);
+
+      terminal.write('\x1b[?2026hone');
+      expect(redraws, 0);
+      terminal.write('\x1b[?2026l\x1b[?2026htwo');
+      expect(redraws, 1);
+      terminal.write('\x1b[?2026l\x1b[?2026h3\x1b[?2026l\x1b[?2026hfour');
+      expect(redraws, 2);
+      terminal.write(' still open');
+      expect(redraws, 2);
+      terminal.write('\x1b[?2026l');
+      expect(redraws, 3);
+    });
+
     test('forces a redraw when an application omits the terminator', () async {
       final terminal = Terminal();
       var redraws = 0;
@@ -3677,6 +3873,30 @@ void main() {
     ]);
   });
 
+  test('Terminal saves and restores the mouse modes as one value each', () {
+    final terminal = Terminal();
+
+    terminal.write('\x1b[?1002h\x1b[?1006h');
+    terminal.write('\x1b[?1000;1002;1003;1005;1006;1015s');
+    terminal.write('\x1b[?1002l\x1b[?1006l');
+    expect(terminal.mouseMode, MouseMode.none);
+    expect(terminal.mouseReportMode, MouseReportMode.normal);
+
+    terminal.write('\x1b[?1000;1002;1003;1005;1006;1015r');
+    expect(terminal.mouseMode, MouseMode.upDownScrollDrag);
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+  });
+
+  test('Terminal resets a mouse encoding only while it is active', () {
+    final terminal = Terminal();
+
+    terminal.write('\x1b[?1006h\x1b[?1005l\x1b[?1015l\x1b[?1016l');
+    expect(terminal.mouseReportMode, MouseReportMode.sgr);
+
+    terminal.write('\x1b[?1006l');
+    expect(terminal.mouseReportMode, MouseReportMode.normal);
+  });
+
   test('Terminal reports ANSI and DEC private mode states', () {
     final output = <String>[];
     final terminal = Terminal(onOutput: output.add);
@@ -3714,8 +3934,8 @@ void main() {
       '\x1b[?6c',
       '\x1b[?6c',
       '\x1b[?6c',
-      '\x1b[>0;60600;1c',
-      '\x1b[>0;60600;1c',
+      '\x1b[>0;60700;1c',
+      '\x1b[>0;60700;1c',
     ]);
   });
 
@@ -3776,7 +3996,7 @@ void main() {
     terminal.write('\x1b[>0q');
 
     expect(output, [
-      '\x1bP>|xterm3 6.6.0\x1b\\',
+      '\x1bP>|xterm3 6.7.0\x1b\\',
       '\x1bP>|lumide-term 1.0\x1b\\',
     ]);
   });
@@ -3980,6 +4200,18 @@ void main() {
     }
   });
 
+  test('Terminal keeps character protection through SGR 0', () {
+    final terminal = Terminal()..resize(5, 1);
+
+    terminal.write('\x1b[1"q\x1b[1mA\x1b[0mB\x1b[mC\x1b[0"qD\r\x1b[?K');
+    expect(terminal.buffer.lines[0].getText(), 'ABC');
+
+    for (final reset in ['\x1b[!p', '\x1bc']) {
+      terminal.write('\x1b[1"q$reset');
+      expect(terminal.cursor.attrs, 0);
+    }
+  });
+
   test('Terminal preserves protected cells during selective rectangle erase',
       () {
     final terminal = Terminal()..resize(5, 2);
@@ -4006,7 +4238,8 @@ void main() {
 
   test('Terminal reports rectangular checksums', () {
     final output = <String>[];
-    final terminal = Terminal(onOutput: output.add)..resize(3, 2);
+    final terminal = Terminal(onOutput: output.add, allowChecksumReport: true)
+      ..resize(3, 2);
 
     terminal.write('\x1b[1;1Habc\x1b[2;1Hdef');
     terminal.write('\x1b[1;1;1;1;1;2*y\x1b[2;1*y');
@@ -4243,7 +4476,8 @@ void main() {
 
   test('Terminal includes assigned normal colors in checksums', () {
     final output = <String>[];
-    final terminal = Terminal(onOutput: output.add)..resize(2, 1);
+    final terminal = Terminal(onOutput: output.add, allowChecksumReport: true)
+      ..resize(2, 1);
 
     terminal.write('\x1b[1;7;0,|A\x1b[1;1*y');
 
@@ -4937,6 +5171,37 @@ void main() {
     terminal.write('\x07safe');
 
     expect(privateOsc, isEmpty);
+    expect(terminal.buffer.lines[0].toString(), 'safe');
+  });
+
+  test('Terminal stores an OSC 52 clipboard far past the OSC limit', () {
+    final stored = <String>[];
+    final terminal = Terminal(onClipboardStore: (_, text) => stored.add(text));
+    final text = 'line of copied text\n' * 10000;
+    final sequence = '\x1b]52;c;${base64.encode(utf8.encode(text))}\x1b\\';
+
+    terminal.write(sequence);
+    for (var i = 0; i < sequence.length; i += 1000) {
+      terminal.write(sequence.substring(i, min(i + 1000, sequence.length)));
+    }
+    terminal.write('safe');
+
+    expect(stored, [text, text]);
+    expect(terminal.buffer.lines[0].toString(), 'safe');
+  });
+
+  test('Terminal bounds oversized OSC 52 payloads', () {
+    final stored = <String>[];
+    final terminal = Terminal(onClipboardStore: (_, text) => stored.add(text));
+
+    terminal.write('\x1b]52;c;');
+    final chunk = 'A' * (1024 * 1024);
+    for (var i = 0; i < 11; i++) {
+      terminal.write(chunk);
+    }
+    terminal.write('\x07safe');
+
+    expect(stored, isEmpty);
     expect(terminal.buffer.lines[0].toString(), 'safe');
   });
 

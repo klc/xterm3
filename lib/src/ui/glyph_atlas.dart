@@ -41,6 +41,11 @@ class GlyphAtlas {
   /// texture.
   static const _maxSprites = 8192;
 
+  /// The most bytes of texture kept sprites take. Room for [_maxSprites] of
+  /// one cell at a device pixel ratio of 2; two-cell sprites at 3 would take
+  /// some 200 MB.
+  static const _maxBytes = 64 << 20;
+
   /// Each flush with new glyphs adds a page of them; past this many pages they
   /// are all merged into one, so that a line takes few atlas calls.
   static const _maxPages = 16;
@@ -111,14 +116,15 @@ class GlyphAtlas {
   int? sprite(int key) => _spriteByKey[key];
 
   /// Adds the glyph [paragraph], laid out for [key], and returns its sprite,
-  /// or -1 if it does not fit [cellSize] or the atlas is full until the next
-  /// line. Takes ownership of [paragraph].
+  /// or -1 if it exceeds [cellSize] by more than [slack] or the atlas is full
+  /// until the next line. Takes ownership of [paragraph].
   int add(
     int key,
     ui.Paragraph paragraph,
     Size cellSize,
-    double devicePixelRatio,
-  ) {
+    double devicePixelRatio, {
+    double slack = 0,
+  }) {
     final sprite = _add(
       key,
       paragraph,
@@ -126,6 +132,7 @@ class GlyphAtlas {
       Size(paragraph.maxIntrinsicWidth, paragraph.height),
       cellSize,
       devicePixelRatio,
+      slack,
     );
     if (sprite < 0) paragraph.dispose();
     return sprite;
@@ -148,11 +155,12 @@ class GlyphAtlas {
     Size size,
     Size cellSize,
     double devicePixelRatio, {
+    double slack = 0,
     ui.Paragraph? decorations,
   }) {
     _partCount++;
     final sprite =
-        _add(key, paragraph, shift, size, cellSize, devicePixelRatio);
+        _add(key, paragraph, shift, size, cellSize, devicePixelRatio, slack);
     if (sprite >= 0) {
       _pendingDecorations[_pendingDecorations.length - 1] = decorations;
     }
@@ -166,11 +174,12 @@ class GlyphAtlas {
     Size size,
     Size cellSize,
     double devicePixelRatio,
+    double slack,
   ) {
     if (_spriteWidth == 0) _setGeometry(cellSize, devicePixelRatio);
     if (_capacity == 0 ||
-        size.width > cellSize.width ||
-        size.height > cellSize.height) {
+        size.width > cellSize.width + slack ||
+        size.height > cellSize.height + slack) {
       _spriteByKey[key] = -1;
       return -1;
     }
@@ -294,8 +303,10 @@ class GlyphAtlas {
     _gridColumns = min(_columns, _maxImageExtent ~/ _spriteWidth);
     // No sprite at all for a cell too large for a page, so that nothing
     // divides by zero columns.
-    _capacity =
-        min(_maxSprites, (_maxImageExtent ~/ _spriteHeight) * _gridColumns);
+    _capacity = min(
+      min(_maxSprites, _maxBytes ~/ (_spriteWidth * _spriteHeight * 4)),
+      (_maxImageExtent ~/ _spriteHeight) * _gridColumns,
+    );
   }
 
   void _addPage() {

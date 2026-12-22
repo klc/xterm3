@@ -127,6 +127,62 @@ void main() {
       }
     });
 
+    test('takes a font whose metrics round down to the device pixel', () async {
+      // At 1.25 the 17 pixel glyphs get cells of 16.8: no glyph fits exactly.
+      final line = (Terminal()..write('ab中\x1b[4mu')).buffer.lines[0];
+      TerminalPainter painterWith({required bool atlas}) => TerminalPainter(
+            theme: TerminalThemes.whiteOnBlack,
+            textStyle:
+                TerminalStyle(fontSize: 17, height: 1, useGlyphAtlas: atlas),
+            textScaler: TextScaler.noScaling,
+            devicePixelRatio: 1.25,
+          );
+      final stock = painterWith(atlas: false);
+      final atlas = painterWith(atlas: true);
+      expect(stock.cellSize, const ui.Size(16.8, 16.8));
+      expect(difference(await render(stock, line), await render(atlas, line)),
+          lessThanOrEqualTo(8));
+      // 'a', 'b' and '中'. The underlined 'u' is left to be clipped to its
+      // cell.
+      expect(atlas.glyphAtlasSpriteCount, 3);
+      stock.dispose();
+      atlas.dispose();
+    });
+
+    test('draws text under an overlay as the paragraph path does', () async {
+      final line = (Terminal()..write('abcdef')).buffer.lines[0];
+      const overlay = TextOverlay(
+        background: ui.Color(0xFF000000),
+        foreground: ui.Color(0xFFFF00FF),
+      );
+      final overlays = [null, null, overlay, overlay, null, null];
+
+      Future<Uint8List> renderCovered(TerminalPainter painter) async {
+        final recorder = ui.PictureRecorder();
+        painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero, line,
+            overlays: overlays);
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(200, 40);
+        final bytes = await image.toByteData();
+        picture.dispose();
+        image.dispose();
+        return bytes!.buffer.asUint8List();
+      }
+
+      final stock = painterWith(atlas: false);
+      final atlas = painterWith(atlas: true);
+      final expected = await renderCovered(stock);
+      expect(difference(expected, await renderCovered(atlas)),
+          lessThanOrEqualTo(8));
+      // In the overlay's colour from the third cell to the fourth.
+      int greenAt(int column) =>
+          expected[(10 * 200 + column * 20 + 10) * 4 + 1];
+      expect([for (var i = 0; i < 6; i++) greenAt(i) == 0],
+          [false, false, true, true, false, false]);
+      stock.dispose();
+      atlas.dispose();
+    });
+
     test('still draws early glyphs after their pages are merged', () async {
       // Each line brings a new sprite and so a page of its own; past sixteen
       // pages they are merged, and every sprite moves. The test font draws
@@ -389,6 +445,34 @@ void main() {
       expect(atlas.glyphAtlasPartCount, 8);
       stock.dispose();
       atlas.dispose();
+    });
+
+    test('bounds the memory of its sprites', () {
+      int capacity(ui.Size cell, double ratio) {
+        final atlas = GlyphAtlas();
+        final paragraph = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 8))
+              ..addText('a'))
+            .build()
+          ..layout(const ui.ParagraphConstraints(width: double.infinity));
+        atlas.add(0, paragraph, cell, ratio);
+        final result = atlas.room + 1;
+        atlas.dispose();
+        return result;
+      }
+
+      // A sprite is twice as wide as its cell and half again as high.
+      int bytes(ui.Size cell, double ratio) =>
+          (cell.width * 2 * ratio * cell.height * 1.5 * ratio * 4).round();
+
+      for (final cell in [const ui.Size(8, 16), const ui.Size(16, 16)]) {
+        for (final ratio in [1.0, 2.0, 3.0]) {
+          expect(capacity(cell, ratio) * bytes(cell, ratio),
+              lessThanOrEqualTo(64 << 20),
+              reason: '$cell at $ratio');
+        }
+      }
+      // Ordinary text at a device pixel ratio of 2 keeps the full count.
+      expect(capacity(const ui.Size(8, 16), 2), 8192);
     });
 
     test('keeps merged pages within the size limit and starts over when full',
@@ -931,6 +1015,75 @@ void main() {
     painter.dispose();
   });
 
+  test('colors set by the application keep glyphs laid out', () async {
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle: const TerminalStyle(fontSize: 20, height: 1),
+      textScaler: TextScaler.noScaling,
+    );
+    final terminal = Terminal()..write('ab\x1b[31mcd\u2502');
+    final line = terminal.buffer.lines[0];
+
+    Future<Uint8List> paint(TerminalPainter painter) async {
+      painter.updateColorOverrides(
+        terminal,
+        terminal.colorRevision,
+        terminal.indexedColorOverrides,
+        terminal.specialColorOverrides,
+        terminal.foregroundColorOverride,
+        terminal.backgroundColorOverride,
+        terminal.cursorColorOverride,
+        terminal.selectionColorOverride,
+        terminal.selectionForegroundColorOverride,
+      );
+      painter.reverseDisplay = terminal.reverseDisplayMode;
+      final image = await _paintLine(painter, line);
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!.buffer.asUint8List();
+    }
+
+    await paint(painter);
+    expect(painter.paragraphCacheLength, 4);
+    expect(painter.proceduralGlyphCacheLength, 1);
+
+    // The cursor color is in no glyph.
+    terminal.write('\x1b]12;#ff0000\x07');
+    await paint(painter);
+    expect(painter.paragraphCacheLength, 4);
+
+    // Only the red glyphs are drawn anew, in the new red, and nothing is when
+    // the old one comes back.
+    terminal.write('\x1b]4;1;#112233\x07');
+    Future<Uint8List> fresh() async {
+      final other = TerminalPainter(
+        theme: TerminalThemes.whiteOnBlack,
+        textStyle: const TerminalStyle(fontSize: 20, height: 1),
+        textScaler: TextScaler.noScaling,
+      );
+      final bytes = await paint(other);
+      other.dispose();
+      return bytes;
+    }
+
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, 6);
+    terminal.write('\x1b]104;1\x07');
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, 6);
+
+    // Reverse video, as a visual bell flashes it.
+    terminal.write('\x1b[?5h');
+    expect(await paint(painter), await fresh());
+    final reversed = painter.paragraphCacheLength;
+    terminal.write('\x1b[?5l');
+    expect(await paint(painter), await fresh());
+    terminal.write('\x1b[?5h');
+    expect(await paint(painter), await fresh());
+    expect(painter.paragraphCacheLength, reversed);
+    painter.dispose();
+  });
+
   test('TerminalPainter keeps cursors visible on low-contrast cells', () {
     final painter = TerminalPainter(
       theme: TerminalThemes.whiteOnBlack,
@@ -1111,6 +1264,45 @@ void main() {
     );
     expect(painter.paragraphCacheLength, 1);
     image.dispose();
+    painter.dispose();
+  });
+
+  test('a glyph over its cell by the rounded-away pixel is not cut', () async {
+    // 17 pixel glyphs in cells of 16.8, 21 device pixels.
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle: const TerminalStyle(fontSize: 17, height: 1),
+      textScaler: TextScaler.noScaling,
+      devicePixelRatio: 1.25,
+    );
+
+    Future<(ByteData, int, List<Symbol>)> paint(int flags) async {
+      final cell = CellData.empty()
+        ..content = 0x58 | (1 << CellContent.widthShift)
+        ..flags = flags;
+      final calls = _CallLog();
+      painter.paintCellForeground(calls, Offset.zero, cell);
+      final recorder = ui.PictureRecorder();
+      painter.paintCellForeground(
+          ui.Canvas(recorder)..scale(1.25), Offset.zero, cell);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(60, 40);
+      picture.dispose();
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return (bytes!, 60, calls.calls);
+    }
+
+    final (plain, width, plainCalls) = await paint(0);
+    expect(plainCalls, isNot(contains(#clipRect)));
+    // The overhang stays within one device pixel.
+    expect(_hasAnyAlphaInRect(plain, width, 22, 0, width, 40), isFalse);
+    expect(_hasAnyAlphaInRect(plain, width, 0, 22, width, 40), isFalse);
+
+    // An underline is as long as the advance; it ends with the cell.
+    final (underlined, _, underlinedCalls) = await paint(CellFlags.underline);
+    expect(underlinedCalls, contains(#clipRect));
+    expect(_hasAnyAlphaInRect(underlined, width, 21, 0, width, 40), isFalse);
     painter.dispose();
   });
 
@@ -1344,6 +1536,13 @@ void main() {
     expect(values['hlig'], 0);
   });
 
+  test('TerminalStyle.fromTextStyle takes an empty font fallback list', () {
+    final style =
+        TerminalStyle.fromTextStyle(const TextStyle(fontFamilyFallback: []));
+    expect(style.fontFamily, const TerminalStyle().fontFamily);
+    expect(style.fontFamilyFallback, isEmpty);
+  });
+
   test('TerminalStyle.fromTextStyle carries a ligature request over', () {
     expect(
       TerminalStyle.fromTextStyle(const TextStyle()).enableLigatures,
@@ -1501,6 +1700,55 @@ void main() {
 
     plainPainter.dispose();
     ligaturePainter.dispose();
+  });
+
+  test('ligature runs end where an overlay changes the text color', () {
+    int cachedAfter(TextOverlay overlay) {
+      final painter = TerminalPainter(
+        theme: TerminalThemes.whiteOnBlack,
+        textStyle:
+            const TerminalStyle(fontSize: 20, height: 1, enableLigatures: true),
+        textScaler: TextScaler.noScaling,
+      );
+      final recorder = ui.PictureRecorder();
+      painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero,
+          (Terminal()..write('->')).buffer.lines[0],
+          overlays: [null, overlay]);
+      recorder.endRecording().dispose();
+      final length = painter.paragraphCacheLength;
+      painter.dispose();
+      return length;
+    }
+
+    // One run while the color stays, a paragraph per cell where it changes.
+    const background = ui.Color(0xFF000000);
+    expect(cachedAfter(const TextOverlay(background: background)), 1);
+    expect(
+      cachedAfter(const TextOverlay(
+        background: background,
+        foreground: ui.Color(0xFF00FF00),
+      )),
+      2,
+    );
+  });
+
+  test('ligature runs are kept when the cell height rounds down', () {
+    // Two 17 pixel glyphs fill two cells of 16.8 within the tolerance, but
+    // are 0.2 higher than a cell.
+    final painter = TerminalPainter(
+      theme: TerminalThemes.whiteOnBlack,
+      textStyle:
+          const TerminalStyle(fontSize: 17, height: 1, enableLigatures: true),
+      textScaler: TextScaler.noScaling,
+      devicePixelRatio: 1.25,
+    );
+    final recorder = ui.PictureRecorder();
+    painter.paintLineForegrounds(ui.Canvas(recorder), Offset.zero,
+        (Terminal()..write('->')).buffer.lines[0]);
+    recorder.endRecording().dispose();
+    expect(painter.rejectedLigatureRunsLength, 0);
+    expect(painter.paragraphCacheLength, 1);
+    painter.dispose();
   });
 
   test('TerminalPainter bounds its rejected ligature run set', () {

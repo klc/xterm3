@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:meta/meta.dart';
 import 'package:xterm3/src/base/disposable.dart';
 import 'package:xterm3/src/core/buffer/buffer.dart';
