@@ -268,6 +268,9 @@ application a work covered by the AGPL: if you distribute it, or let users
 interact with it over a network, you must offer them its complete corresponding
 source under the same license.
 
+If the AGPL does not work for your project, a commercial license is available:
+write to [mustafa@shellvibe.dev](mailto:mustafa@shellvibe.dev).
+
 The `xterm` and `xterm2` work this package is derived from is MIT licensed and
 stays available under those terms; that notice is kept in [LICENSE.MIT](LICENSE.MIT)
 and [NOTICE](NOTICE). Versions up to `xterm2` 5.3.0 are unaffected by this
